@@ -270,6 +270,71 @@ agent-health export -b bench-123 --stdout | jq '.[] | .name'
 
 ---
 
+### test-case from-trace
+
+Create a test case from a trace: the prompt comes from the trace, the
+expected outcome from you. Benchmarks are written from what the author
+expects users to ask; traces show what users did ask and where the agent went
+wrong — this turns one into a regression test without copying the prompt by
+hand. The same action is on the trace detail view in the UI ("Add as test
+case").
+
+```
+agent-health test-case from-trace <traceId> --expect "<outcome>" [--benchmark <name>] [--name <name>]
+agent-health test-case from-trace <traceId> --emit <file.eval.ts|js> [--force]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--expect <outcome>` | What a correct answer looks like **(required unless `--emit`)**. The agent's own answer from the trace is never used as the expectation. |
+| `-b, --benchmark <name>` | Add the case to this benchmark; created when it does not exist, otherwise the benchmark gains a new version. |
+| `--name <name>` | Test case name (default `from trace <first 8 chars of the trace id>`). |
+| `--emit <file.eval.ts>` | Write an SDK stub to this file **instead of** storing a case. Exclusive with `--expect` / `--benchmark`: the file is then the source of truth (import it with `benchmark -f`), so two copies cannot drift. |
+| `--force` | Overwrite the `--emit` file if it exists. |
+
+The trace is read through the server's traces API, so the observability
+source the server is configured with (OpenSearch, CloudWatch, the local file
+store) is the one searched. The prompt is, in order of preference: the user
+message on the root/agent span (`invoke_agent`, `agent.run`, …); else the
+last user-role message of the first inference span; else empty — the stored
+form refuses with "no user input recorded in this trace" and `--emit` writes
+the stub with an empty prompt. Read shapes: OTel GenAI `gen_ai.input.messages`
+(user-role text parts only), the older `gen_ai.user.message` span events,
+OpenInference `input.value` / `llm.input_messages.*`, and the legacy
+`gen_ai.prompt` / `llm.prompt` / `user_prompt` attributes. System
+instructions, tool results and retrieved context are never taken.
+
+The stored case carries `sourceTraceId` (+ `sourceSpanId`) and the label
+`source:trace`; `GET /api/storage/test-cases?sourceTraceId=<id>` is the
+reverse lookup the trace view uses to show "Test case exists: <name>", and
+the test case page links back with "Created from trace <id>".
+
+The emitted stub fails until edited — a stub that passed with no assertion
+would add a green test that checks nothing:
+
+```ts
+import { test } from '@opensearch-project/agent-health';
+
+test("from trace 0af76519", {
+  prompt: "How long does a refund take?",
+  labels: ["source:trace"],
+}, async ({ agent, expect }) => {
+  const result = await agent.run();
+  expect.fail("TODO: state what a correct answer looks like");
+});
+```
+
+Run unchanged through `benchmark -f`, it is a **FAILED** case (a recorded
+failing check, not an agent or judge error).
+
+```bash
+agent-health test-case from-trace 0af7651916cd43dd8448eb211c80319c \
+  --expect "States the refund window is 5 business days" --benchmark "Real traffic"
+agent-health test-case from-trace 0af7651916cd43dd8448eb211c80319c --emit evals/refund.eval.ts
+```
+
+---
+
 ### report
 
 Generate a downloadable report for benchmark runs.
