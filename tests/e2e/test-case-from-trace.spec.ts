@@ -221,9 +221,12 @@ test.describe('Create a test case from a trace', () => {
     await dialog.getByTestId('from-trace-done').click();
     await expect(page.getByTestId('trace-linked-test-cases')).toContainText(caseName);
 
-    // The sibling trace with the identical prompt is NOT linked.
+    // The sibling trace with the identical prompt is NOT linked to this case
+    // (the chip may be absent, or — when another test linked its own case to
+    // that trace concurrently — present without this case's name).
     await page.goto(`/agent-traces?traceId=${T.refund}`);
     await expect(page.getByTestId('add-as-test-case')).toBeVisible();
-    await expect(page.getByTestId('trace-linked-test-cases')).not.toContainText(caseName);
+    await expect(page.getByTestId('pinned-trace-banner')).toBeVisible();
+    await expect(page.getByTestId('trace-linked-test-cases').filter({ hasText: caseName })).toHaveCount(0);
   });
 });
