@@ -35,7 +35,9 @@ import {
   ArrowDown,
   ArrowUpDown,
   Maximize2,
+  FlaskConical,
 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -52,6 +54,7 @@ import { Span } from '@/types';
 import { DEFAULT_CONFIG } from '@/lib/constants';
 import {
   fetchRecentTraces,
+  fetchTraceById,
   groupSpansByTrace,
   calculateTimeRange,
   computeTraceSummary,
@@ -67,6 +70,9 @@ import SimpleSpanAttributesTable from './SimpleSpanAttributesTable';
 import TraceFullScreenView from './TraceFullScreenView';
 import MetricsOverview, { FilterAction } from './MetricsOverview';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
+import CreateTestCaseFromTraceDialog from './CreateTestCaseFromTraceDialog';
+import { asyncTestCaseStorage } from '@/services/storage/asyncTestCaseStorage';
+import type { TestCase } from '@/types';
 
 // ==================== Types ====================
 
@@ -296,6 +302,19 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
   const [selectedSpan, setSelectedSpan] = useState<Span | null>(null);
   const [expandedSpans, setExpandedSpans] = useState<Set<string>>(new Set());
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [addTestCaseOpen, setAddTestCaseOpen] = useState(false);
+  // Test cases already created from this trace ("Add as test case" / CLI
+  // `test-case from-trace`): the reverse lookup on `sourceTraceId`.
+  const [linkedTestCases, setLinkedTestCases] = useState<TestCase[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLinkedTestCases(null);
+    asyncTestCaseStorage.getBySourceTraceId(trace.traceId)
+      .then(list => { if (!cancelled) setLinkedTestCases(list); })
+      .catch(() => { if (!cancelled) setLinkedTestCases([]); });
+    return () => { cancelled = true; };
+  }, [trace.traceId]);
 
   const spanTree = useMemo(() => processSpansIntoTree(trace.spans), [trace.spans]);
   const timeRange = useMemo(() => calculateTimeRange(trace.spans), [trace.spans]);
@@ -353,8 +372,40 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
               <TraceSummaryStrip summary={headerSummary} />
               <span className="text-muted-foreground text-xs">·</span>
               <span data-testid="expanded-trace-source"><SourceBadge source={trace.source} /></span>
+              {linkedTestCases && linkedTestCases.length > 0 && (
+                <>
+                  <span className="text-muted-foreground text-xs">·</span>
+                  <span className="inline-flex items-center gap-1 text-xs min-w-0" data-testid="trace-linked-test-cases">
+                    <FlaskConical size={11} className="text-opensearch-blue shrink-0" />
+                    <span className="text-muted-foreground">Test case exists:</span>
+                    {linkedTestCases.map((tc, i) => (
+                      <React.Fragment key={tc.id}>
+                        {i > 0 && <span className="text-muted-foreground">,</span>}
+                        <Link
+                          to={`/evaluations/test-cases/${encodeURIComponent(tc.id)}`}
+                          className="text-opensearch-blue hover:underline truncate max-w-[220px]"
+                          title={tc.name}
+                        >
+                          {tc.name}
+                        </Link>
+                      </React.Fragment>
+                    ))}
+                  </span>
+                </>
+              )}
             </div>
             <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => setAddTestCaseOpen(true)}
+                title="Create a test case from this trace's prompt"
+                data-testid="add-as-test-case"
+              >
+                <FlaskConical size={11} className="mr-1" />
+                Add as test case
+              </Button>
               <Button
                 variant="ghost"
                 size="icon"
@@ -462,6 +513,15 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
           serviceName={trace.serviceName}
           spanCount={trace.spanCount}
         />
+
+        <CreateTestCaseFromTraceDialog
+          open={addTestCaseOpen}
+          onOpenChange={setAddTestCaseOpen}
+          traceId={trace.traceId}
+          spans={trace.spans}
+          serviceName={trace.serviceName}
+          onCreated={tc => setLinkedTestCases(prev => [...(prev ?? []), tc])}
+        />
       </td>
     </tr>
   );
@@ -544,6 +604,17 @@ export const AgentTracesPage: React.FC = () => {
 
   // Flyout state
   const [expandedTraceId, setExpandedTraceId] = useState<string | null>(null);
+
+  // `/agent-traces?traceId=<id>` (the "Created from trace" link on a test
+  // case): fetch exactly that trace by id — independent of the time range and
+  // agent filter — and open it. Clearing the pin returns to the normal list.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pinnedTraceId = searchParams.get('traceId')?.trim() || null;
+  const clearPinnedTrace = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('traceId');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   // Scroll state for hiding container header
   const [isScrolled, setIsScrolled] = useState(false);
@@ -693,12 +764,14 @@ export const AgentTracesPage: React.FC = () => {
     setErrorSuggestion(null);
 
     try {
-      const result = await fetchRecentTraces({
-        minutesAgo: minutesAgo,
-        serviceName: selectedAgentServiceName,
-        textSearch: debouncedSearch || undefined,
-        size: 100,
-      });
+      const result = pinnedTraceId
+        ? await fetchTraceById(pinnedTraceId)
+        : await fetchRecentTraces({
+            minutesAgo: minutesAgo,
+            serviceName: selectedAgentServiceName,
+            textSearch: debouncedSearch || undefined,
+            size: 100,
+          });
       backendRef.current = result.backend ?? backendRef.current;
 
       if (result.warning) {
@@ -713,6 +786,12 @@ export const AgentTracesPage: React.FC = () => {
       setDisplayedTraces(processedTraces.slice(0, 100));
       setDisplayCount(100);
       setLastRefresh(new Date());
+      if (pinnedTraceId) {
+        setExpandedTraceId(processedTraces.some(t => t.traceId === pinnedTraceId) ? pinnedTraceId : null);
+        if (processedTraces.length === 0 && !result.warning) {
+          setError(`Trace ${pinnedTraceId} was not found in the configured trace source.`);
+        }
+      }
 
       // Update pagination state
       setCursor(result.nextCursor || null);
@@ -723,7 +802,7 @@ export const AgentTracesPage: React.FC = () => {
       setIsLoading(false);
       markPageReady('traces');
     }
-  }, [selectedAgent, debouncedSearch, timeRange, processSpansToTraces, sortTraces]);
+  }, [selectedAgent, debouncedSearch, timeRange, processSpansToTraces, sortTraces, pinnedTraceId]);
 
   // Load more traces from server (appends to existing data)
   const loadMoreTraces = useCallback(async () => {
@@ -1439,6 +1518,23 @@ export const AgentTracesPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Pinned trace (deep link from a test case's "Created from trace") */}
+      {pinnedTraceId && (
+        <div className="px-6 pt-2 flex items-center gap-2 flex-wrap justify-end" data-testid="pinned-trace-banner">
+          <Badge variant="secondary" className="gap-1 pr-1 text-xs font-normal">
+            Showing trace {pinnedTraceId}
+            <button
+              onClick={clearPinnedTrace}
+              className="ml-0.5 rounded-full p-0.5 hover:bg-muted-foreground/20 transition-colors"
+              aria-label="Back to all traces"
+              title="Back to all traces"
+            >
+              <X size={12} />
+            </button>
+          </Badge>
+        </div>
+      )}
 
       {/* Filter Chips */}
       {activeFilterChips.length > 0 && (

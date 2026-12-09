@@ -262,6 +262,42 @@ function softExpect(val?: unknown, msg?: string): Chai.Assertion {
 type SoftExpect = (val?: unknown, msg?: string) => Chai.Assertion;
 
 /**
+ * `expect.fail(message)` — chai's static `fail` throws an AssertionError
+ * WITHOUT going through `Assertion.prototype.assert`, so the recording plugin
+ * above never saw it: a body ending in `expect.fail('TODO …')` was classified
+ * FAILED (the body threw after `agent.run()` resolved) but showed no failing
+ * check of its own in the matcher panel, only the generic "body did not
+ * complete" marker. Record the failure as a code-assertion first, then throw
+ * exactly what chai throws. This is what the `test-case from-trace --emit`
+ * stub relies on to be a visible, deliberate failure until it is edited.
+ */
+const FAIL_WRAPPED = '__agentHealthRecordsFail';
+if (!(chai.expect as any)[FAIL_WRAPPED]) {
+  // Two compiled copies of this module can wrap the same chai (#621); only the
+  // first installs the recorder, so a failure is never recorded twice.
+  const chaiFail = (chai.expect as any).fail as (...args: unknown[]) => never;
+  (expect as any).fail = function fail(...args: unknown[]): never {
+    const message = (args.length < 2 ? args[0] : args[2]) as string | undefined;
+    const description = typeof message === 'string' && message ? message : 'expect.fail()';
+    try {
+      chaiFail.apply(chai.expect, args);
+    } catch (err: any) {
+      recordVerdict({
+        description: shortDescription(description),
+        pass: false,
+        method: 'code-assertion',
+        ...(args.length >= 2 ? { actual: safeClone(args[0]), expected: safeClone(args[1]) } : {}),
+        errorMessage: err?.message || String(err),
+      });
+      throw err;
+    }
+    // chai's fail always throws; keep the `never` contract if it ever doesn't.
+    throw new Error(description);
+  };
+  (chai.expect as any)[FAIL_WRAPPED] = true;
+}
+
+/**
  * Build a UI-friendly description for an assertion. Chai's raw msg/negateMsg
  * contain `#{this}`, `#{exp}`, `#{act}` placeholders that only get resolved
  * by chai when it builds an error message. We resolve them here so the

@@ -264,7 +264,11 @@ class OpenSearchTestCaseOperations implements ITestCaseOperations {
   }
 
   async search(filters: TestCaseSearchFilters, options?: PaginationOptions): Promise<{ items: TestCase[]; total: number }> {
-    const { items: all } = await this.getAll();
+    // A reverse lookup by source trace is a term query, not a scan of every
+    // test case: the trace view asks for it on every expanded trace.
+    const { items: all } = filters.sourceTraceId
+      ? await this.getBySourceTraceId(filters.sourceTraceId)
+      : await this.getAll();
     let filtered = all;
 
     if (filters.labels?.length) {
@@ -294,6 +298,45 @@ class OpenSearchTestCaseOperations implements ITestCaseOperations {
     const from = options?.from ?? 0;
     const size = options?.size ?? total;
     return { items: filtered.slice(from, from + size), total };
+  }
+
+  /**
+   * Latest version of every test case whose `sourceTraceId` equals `traceId`.
+   * `sourceTraceId` is mapped `keyword` (indexMappings.ts); the `.keyword`
+   * sub-field clause covers an index that was dynamically mapped before the
+   * mapping update ran, where the field is `text` + `keyword`.
+   */
+  private async getBySourceTraceId(traceId: string): Promise<{ items: TestCase[]; total: number }> {
+    let result;
+    try {
+      result = await this.client.search({
+        index: this.index,
+        body: {
+          size: 1000,
+          query: {
+            bool: {
+              should: [
+                { term: { sourceTraceId: traceId } },
+                { term: { 'sourceTraceId.keyword': traceId } },
+              ],
+              minimum_should_match: 1,
+            },
+          },
+        },
+      });
+    } catch (error: any) {
+      if (isIndexNotFound(error)) return { items: [], total: 0 };
+      throw error;
+    }
+    const byId = new Map<string, TestCase>();
+    for (const doc of hitsToSources<TestCase & { version?: number }>(result.body.hits?.hits || [])) {
+      const existing = byId.get(doc.id);
+      const docVer = doc.version ?? doc.currentVersion ?? 0;
+      const existVer = existing ? ((existing as any).version ?? existing.currentVersion ?? 0) : -1;
+      if (!existing || docVer > existVer) byId.set(doc.id, doc);
+    }
+    const items = Array.from(byId.values());
+    return { items, total: items.length };
   }
 
   async bulkCreate(testCases: Partial<TestCase>[]): Promise<{ created: number; errors: number; testCases: TestCase[] }> {

@@ -68,6 +68,11 @@ export function getIndexMappings(): IndexMappings {
           // describe() chain of a code-SDK test (outermost first). Keyword so
           // the Cases tab can group/aggregate by describePath[0].
           describePath: { type: 'keyword' },
+          // Provenance of a test case created from a trace ("Add as test
+          // case" / `test-case from-trace`). Keyword so the trace view's
+          // reverse lookup (`?sourceTraceId=`) is an exact term query.
+          sourceTraceId: { type: 'keyword' },
+          sourceSpanId: { type: 'keyword' },
           category: { type: 'keyword' },
           difficulty: { type: 'keyword' },
           tags: { type: 'keyword' },

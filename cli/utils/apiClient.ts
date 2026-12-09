@@ -511,6 +511,25 @@ export class ApiClient {
   /**
    * Bulk create test cases
    */
+  /**
+   * Create ONE test case (`POST /api/storage/test-cases`). Returns the stored
+   * document with its server-generated id.
+   */
+  async createTestCase(testCase: object): Promise<TestCase> {
+    const res = await fetch(`${this.baseUrl}/api/storage/test-cases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(testCase),
+    });
+    if (!res.ok) {
+      const errorBody = await res.text();
+      let message = errorBody;
+      try { message = JSON.parse(errorBody).error || errorBody; } catch { /* plain text */ }
+      throw new Error(`Failed to create test case: ${message}`);
+    }
+    return res.json();
+  }
+
   async bulkCreateTestCases(testCases: object[]): Promise<BulkCreateTestCasesResponse> {
     const res = await fetch(`${this.baseUrl}/api/storage/test-cases/bulk`, {
       method: 'POST',
