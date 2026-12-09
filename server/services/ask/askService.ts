@@ -38,7 +38,7 @@ import {
 } from './askContext';
 import { PiAskSessionStore, readSession, type AskTurn, type PiSessionManagerLike } from './askSessionStore';
 import { withRefreshingBedrockCredentials } from './askModelRuntime';
-import { buildTestChatSnapshot } from './testChatContext';
+import { buildTestChatSnapshot, type TestChatSnapshot } from './testChatContext';
 import { INTERVIEW_SPEC } from '@/services/testAuthoring/interview';
 
 // ============================================================================
@@ -417,7 +417,7 @@ interface LiveSession {
   model: string;
   page: AskPageContext;
   /** Snapshot built for the first turn (consumed by the first prompt). */
-  snapshot?: { markdown: string; refs: AskRefs; loaded: string[]; /** Test-authoring threads: builds the first prompt from the person's reply. */ kickoff?: (reply: string) => string };
+  snapshot?: { markdown: string; refs: AskRefs; loaded: string[]; /** Test-authoring threads: builds the first prompt from the person's reply. */ kickoff?: (reply: string) => string; interview?: TestChatSnapshot['interview'] };
   /** Whether any turn has been prompted in this process. */
   turns: number;
   lastUsed: number;
@@ -466,6 +466,11 @@ export function systemPromptFor(page: Pick<AskPageContext, 'intent'> | undefined
   return page?.intent === 'test-from-trace' ? INTERVIEW_SPEC : buildAskSystemPrompt();
 }
 
+/** The tools a thread may call. */
+export function toolsFor(page: Pick<AskPageContext, 'intent'> | undefined): string[] {
+  return page?.intent === 'test-from-trace' ? [] : [...ASK_TOOLS];
+}
+
 async function createPiSession(rt: Runtime, sm: PiSessionManagerLike, page?: AskPageContext): Promise<{ session: LiveSession['session']; toolBudget: ToolBudget }> {
   const { createAgentSession, DefaultResourceLoader, getAgentDir } = rt.sdk;
   const toolBudget = createToolBudget();
@@ -483,8 +488,11 @@ async function createPiSession(rt: Runtime, sm: PiSessionManagerLike, page?: Ask
     model: rt.model,
     modelRuntime: rt.modelRuntime,
     resourceLoader,
-    // READ-ONLY by construction: exactly these tools, nothing built-in.
-    tools: [...ASK_TOOLS],
+    // READ-ONLY by construction: exactly these tools, nothing built-in. A
+    // test-authoring thread gets NO tools at all: its context is one trace
+    // brief, and text inside a trace must not be able to steer lookups into
+    // other runs, cases or traces.
+    tools: toolsFor(page),
     sessionManager: sm,
   });
   return { session: session as LiveSession['session'], toolBudget };
@@ -501,7 +509,7 @@ function buildSnapshotFor(page: AskPageContext): Promise<LiveSession['snapshot']
  * Build the page snapshot and create the pi session BEFORE the question
  * arrives. Returns the session id the client must send with `streamAsk`.
  */
-export async function prepareAsk(input: { pageContext: AskPageContext; selections?: AskSelection[] }): Promise<{ sessionId: string; refs: AskRefs; loaded: string[]; model: string }> {
+export async function prepareAsk(input: { pageContext: AskPageContext; selections?: AskSelection[] }): Promise<{ sessionId: string; refs: AskRefs; loaded: string[]; model: string; interview?: TestChatSnapshot['interview'] }> {
   const t0 = Date.now();
   const [rt, store, snapshot] = await Promise.all([
     getRuntime(),
@@ -515,7 +523,7 @@ export async function prepareAsk(input: { pageContext: AskPageContext; selection
   live.set(id, { id, session, sm, model: `${rt.model.provider}/${rt.model.id}`, page: input.pageContext, snapshot, turns: 0, lastUsed: Date.now(), heldBy: null, toolBudget });
   evictUnusedLiveSessions();
   debug('Ask', 'prepared', id, 'in', Date.now() - t0, 'ms; loaded:', snapshot.loaded.join(', '));
-  return { sessionId: id, refs: snapshot.refs, loaded: snapshot.loaded, model: `${rt.model.provider}/${rt.model.id}` };
+  return { sessionId: id, refs: snapshot.refs, loaded: snapshot.loaded, model: `${rt.model.provider}/${rt.model.id}`, ...(snapshot.interview ? { interview: snapshot.interview } : {}) };
 }
 
 /**
@@ -639,8 +647,13 @@ export function streamAsk(req: AskRequest, cb: AskCallbacks): AskHandle {
       ls.heldBy = token;
       ls.lastUsed = Date.now();
       if (signal.aborted) return; // the client left while we were resuming; nothing was started
-      // A test-authoring thread keeps the role it was created with, whatever the request says.
+      // A test-authoring thread keeps the role it was created with, whatever the
+      // request says — and it is bound to ONE trace: a reply that names another
+      // trace (a reused session id, a stale tab) is refused, never answered.
       const interview = ls.page.intent === 'test-from-trace';
+      if (interview && resolveAskRefs(req.pageContext).traceId !== resolveAskRefs(ls.page).traceId) {
+        throw new Error('This conversation belongs to a different trace. Start a new one from the trace you are looking at.');
+      }
       if (ls.turns === 0) ls.sm.appendSessionInfo(interview ? `New test from trace ${resolveAskRefs(ls.page).traceId ?? ''}`.trim() : req.question.slice(0, 120));
 
       // First turn: the prepared snapshot. Follow-ups: pi already has the

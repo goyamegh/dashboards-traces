@@ -13,7 +13,9 @@
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { buildTestChatSnapshot, listBenchmarkOptions, TEST_CHAT_BENCHMARK_LIMIT, TEST_CHAT_SPAN_LIMIT } from '@/server/services/ask/testChatContext';
-import { systemPromptFor } from '@/server/services/ask/askService';
+import { systemPromptFor, toolsFor, ASK_TOOLS } from '@/server/services/ask/askService';
+import { openingTurn } from '@/services/testAuthoring/interview';
+import { buildTraceBrief } from '@/services/testAuthoring/traceBrief';
 import { buildAskSystemPrompt } from '@/server/services/ask/askContext';
 import { INTERVIEW_SPEC } from '@/services/testAuthoring/interview';
 import { helpCenterTrace, HELP_CENTER } from '../../../../fixtures/testAuthoring/helpCenterTrace';
@@ -65,7 +67,13 @@ describe('buildTestChatSnapshot', () => {
     expect(snap.markdown).toContain('## Tool calls (1)');
 
     const kickoff = snap.kickoff(' No, wrong ');
-    expect(kickoff.startsWith(snap.markdown)).toBe(true);
+    expect(kickoff.startsWith(`<trace-brief>\n${snap.markdown}\n</trace-brief>`)).toBe(true);
+    // The canonical reading the UI shows and validates against — the same one the model is given.
+    const brief = buildTraceBrief(helpCenterTrace({ traceId: TRACE }), { traceId: TRACE });
+    expect(snap.interview.brief).toEqual(brief);
+    expect(snap.interview.opening).toEqual(openingTurn(brief));
+    expect(snap.interview.benchmarks.map((b) => b.id)).toEqual(['b-new', 'b-old']);
+    expect(snap.interview.truncated).toBe(false);
     // Sample benchmarks are not save targets; newest first; identical names told apart by id.
     expect(kickoff).toContain('## Benchmarks\n- Refund FAQs (id b-new, 0 cases)\n- Refund FAQs (id b-old, 2 cases)\n');
     expect(kickoff).not.toContain('demo-bench');
@@ -81,6 +89,15 @@ describe('buildTestChatSnapshot', () => {
     await expect(buildTestChatSnapshot(storage([]), {}, url, 5000)).rejects.toThrow('needs a traceId');
   });
 
+  it('a read that hit the span limit says so to the model and to the UI — never presented as the whole trace', async () => {
+    const many = Array.from({ length: TEST_CHAT_SPAN_LIMIT }, (_, i) => ({ ...helpCenterTrace({ traceId: TRACE })[0], spanId: `s${i}`, parentSpanId: i ? 's0' : undefined }));
+    respond = () => ({ status: 200, json: { spans: many } });
+    const snap = await buildTestChatSnapshot(storage([]), { traceId: TRACE }, url, 15000);
+    expect(snap.interview.truncated).toBe(true);
+    expect(snap.loaded).toEqual([`trace ${TRACE} (${TEST_CHAT_SPAN_LIMIT}+ spans)`]);
+    expect(snap.kickoff('x')).toContain(`Only the first ${TEST_CHAT_SPAN_LIMIT} spans of this trace were read`);
+  });
+
   it('benchmarks: capped, and a storage failure degrades to "none" instead of failing the thread', async () => {
     const many = Array.from({ length: 30 }, (_, i) => ({ id: `b-${i}`, name: `Bench ${i}`, testCaseIds: [], createdAt: `2026-01-${String(i + 1).padStart(2, '0')}T00:00:00Z` }));
     const options = await listBenchmarkOptions(storage(many));
@@ -93,7 +110,13 @@ describe('buildTestChatSnapshot', () => {
   });
 });
 
-describe('systemPromptFor', () => {
+describe('systemPromptFor / toolsFor', () => {
+  it('a test-from-trace thread has NO tools (trace text cannot steer lookups); every other thread keeps the read-only five', () => {
+    expect(toolsFor({ intent: 'test-from-trace' })).toEqual([]);
+    expect(toolsFor({})).toEqual([...ASK_TOOLS]);
+    expect(toolsFor(undefined)).toEqual([...ASK_TOOLS]);
+  });
+
   it('a test-from-trace thread gets the interview spec; every other thread the page assistant', () => {
     expect(systemPromptFor({ intent: 'test-from-trace' })).toBe(INTERVIEW_SPEC);
     expect(systemPromptFor({})).toBe(buildAskSystemPrompt());

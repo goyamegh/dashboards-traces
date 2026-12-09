@@ -541,6 +541,7 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose, ope
 
         {testChatOpen && (
           <TestChatSheet
+            key={trace.traceId}
             traceId={trace.traceId}
             spans={trace.spans}
             serviceName={trace.serviceName}

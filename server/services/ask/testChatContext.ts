@@ -17,8 +17,8 @@
 
 import type { IStorageModule } from '@/server/adapters/types';
 import type { Span } from '@/types';
-import { buildTraceBrief, renderTraceBrief } from '@/services/testAuthoring/traceBrief';
-import { buildInterviewKickoff, openingTurn, type BenchmarkOption } from '@/services/testAuthoring/interview';
+import { buildTraceBrief, renderTraceBrief, type TraceBrief } from '@/services/testAuthoring/traceBrief';
+import { buildInterviewKickoff, openingTurn, type BenchmarkOption, type InterviewTurn } from '@/services/testAuthoring/interview';
 import type { AskRefs } from './askContext';
 
 /** Spans fetched for one brief. A brief lists at most a dozen calls; this bounds the read, not the brief. */
@@ -31,6 +31,12 @@ export interface TestChatSnapshot {
   refs: AskRefs;
   loaded: string[];
   kickoff: (reply: string) => string;
+  /**
+   * The canonical brief and opening of this thread. The UI shows THIS opening
+   * and validates the draft against THIS brief, so the person and the model
+   * are always talking about the same reading of the trace.
+   */
+  interview: { brief: TraceBrief; opening: InterviewTurn; benchmarks: BenchmarkOption[]; truncated: boolean };
 }
 
 export async function fetchTraceSpans(serverUrl: string, traceId: string, timeoutMs: number): Promise<Span[]> {
@@ -68,12 +74,15 @@ export async function buildTestChatSnapshot(storage: IStorageModule, refs: AskRe
   const [spans, benchmarks] = await Promise.all([fetchTraceSpans(serverUrl, traceId, timeoutMs), listBenchmarkOptions(storage)]);
   if (spans.length === 0) throw new Error(`Trace ${traceId} has no spans in the trace store.`);
   const brief = buildTraceBrief(spans, { traceId });
-  const briefText = renderTraceBrief(brief);
+  // Never present a capped read as the whole trace.
+  const truncated = spans.length >= TEST_CHAT_SPAN_LIMIT;
+  const briefText = renderTraceBrief(brief) + (truncated ? `\n\nOnly the first ${TEST_CHAT_SPAN_LIMIT} spans of this trace were read: later calls, errors and the final answer may be missing.` : '');
   const opening = openingTurn(brief);
   return {
     markdown: briefText,
     refs,
-    loaded: [`trace ${traceId} (${brief.spanCount} spans)`],
+    loaded: [`trace ${traceId} (${brief.spanCount}${truncated ? '+' : ''} spans)`],
     kickoff: (reply: string) => buildInterviewKickoff({ briefText, opening, benchmarks, reply }),
+    interview: { brief, opening, benchmarks, truncated },
   };
 }

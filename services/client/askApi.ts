@@ -52,6 +52,13 @@ export interface AskPrepared {
   refs: Record<string, string | string[] | undefined>;
   loaded: string[];
   model: string;
+  /** Test-authoring threads: the server's reading of the trace (the canonical brief and opening). */
+  interview?: {
+    brief: import('@/services/testAuthoring/traceBrief').TraceBrief;
+    opening: import('@/services/testAuthoring/interview').InterviewTurn;
+    benchmarks: import('@/services/testAuthoring/interview').BenchmarkOption[];
+    truncated: boolean;
+  };
 }
 
 export interface AskSessionSummary {

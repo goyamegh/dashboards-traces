@@ -45,7 +45,7 @@ export interface DraftIssue {
   level: 'error' | 'warning';
   code:
     | 'missing_name' | 'missing_prompt' | 'missing_expectation' | 'missing_benchmark_name'
-    | 'ungrounded_tool' | 'ungrounded_id' | 'echoes_agent_answer' | 'bad_latency';
+    | 'ungrounded_tool' | 'ungrounded_id' | 'echoes_agent_answer' | 'bad_latency' | 'unknown_benchmark';
   message: string;
 }
 
@@ -110,22 +110,33 @@ export function defaultDraftName(prompt: string, traceId: string): string {
 }
 
 /**
- * Check a draft against the trace it came from. Errors block saving;
+ * Check a draft against the trace it came from. Errors BLOCK saving;
  * warnings are shown on the card and need the human's eye.
  *
- * `answerConfirmedCorrect` = the human said the agent's answer was right. Only
- * then may the expectation repeat that answer without a warning.
+ * `answerConfirmedCorrect` = the human said, in so many words, that the
+ * agent's answer was right. Only then may the expectation repeat that answer:
+ * otherwise an echoed answer is an ERROR, not a warning — the rule is "never
+ * silently", and a warning does not enforce a rule. (The check is lexical: it
+ * catches a copied answer, not a paraphrase — the card, which the human reads
+ * before Save, is what catches those.)
+ *
+ * `knownBenchmarkIds` = the benchmarks the person can actually save into. A
+ * draft that names any other id is blocked (a model must not pick a target
+ * the person never saw).
  */
 export function validateDraft(
   draft: TestCaseDraft,
   brief?: Pick<TraceBrief, 'answer' | 'tools' | 'retrievedIds'>,
-  opts: { answerConfirmedCorrect?: boolean } = {},
+  opts: { answerConfirmedCorrect?: boolean; knownBenchmarkIds?: string[] } = {},
 ): DraftIssue[] {
   const issues: DraftIssue[] = [];
   if (!draft.name.trim()) issues.push({ level: 'error', code: 'missing_name', message: 'Give the test a name.' });
   if (!draft.prompt.trim()) issues.push({ level: 'error', code: 'missing_prompt', message: 'The prompt is empty — the trace recorded no user input. Type the request to replay.' });
   if (draft.expectedOutcomes.length === 0) issues.push({ level: 'error', code: 'missing_expectation', message: 'Say what a correct answer looks like.' });
   if (draft.benchmark?.isNew && !draft.benchmark.name.trim()) issues.push({ level: 'error', code: 'missing_benchmark_name', message: 'Name the new benchmark.' });
+  if (opts.knownBenchmarkIds && draft.benchmark?.id && !opts.knownBenchmarkIds.includes(draft.benchmark.id)) {
+    issues.push({ level: 'error', code: 'unknown_benchmark', message: `"${draft.benchmark.name}" is not one of your benchmarks. Pick the benchmark under Edit details.` });
+  }
 
   for (const c of draft.checks) {
     if (c.kind === 'max_latency_ms' && !(c.ms > 0)) issues.push({ level: 'error', code: 'bad_latency', message: 'The latency bound must be a positive number of milliseconds.' });
@@ -140,7 +151,7 @@ export function validateDraft(
   }
 
   if (brief?.answer && !opts.answerConfirmedCorrect && draft.expectedOutcomes.some((o) => echoes(o, brief.answer!))) {
-    issues.push({ level: 'warning', code: 'echoes_agent_answer', message: 'The expectation repeats what the agent answered in this trace. Keep it only if that answer was correct.' });
+    issues.push({ level: 'error', code: 'echoes_agent_answer', message: 'The expectation repeats what the agent answered in this trace. Confirm that answer was correct, or change the expectation.' });
   }
   return issues;
 }

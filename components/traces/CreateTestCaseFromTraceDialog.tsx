@@ -123,11 +123,14 @@ export const CreateTestCaseFromTraceDialog: React.FC<CreateTestCaseFromTraceDial
           : existing ? { id: existing.id, name: existing.name } : null,
         sourceTraceId: traceId,
         ...(seed.sourceSpanId && samePrompt ? { sourceSpanId: seed.sourceSpanId } : {}),
-      }, testCase => {
-        // The case is stored from here on: whatever happens to the benchmark
-        // step, the dialog shows the saved case (a retry must never create a twin).
-        setCreated({ testCase });
-        onCreated?.(testCase);
+      }, {
+        existingBenchmark: existing,
+        onStored: testCase => {
+          // The case is stored from here on: whatever happens to the benchmark
+          // step, the dialog shows the saved case (a retry must never create a twin).
+          setCreated({ testCase });
+          onCreated?.(testCase);
+        },
       });
       if (result.benchmarkError) {
         setError(`Test case saved, but ${result.benchmarkError}. Add it from the benchmark page.`);

@@ -23,9 +23,16 @@ export interface SaveDraftResult {
   benchmarkError?: string;
 }
 
-export async function saveDraft(draft: TestCaseDraft, onStored?: (testCase: TestCase) => void): Promise<SaveDraftResult> {
+export interface SaveDraftOptions {
+  /** Called as soon as the test case is stored (before any benchmark step). */
+  onStored?: (testCase: TestCase) => void;
+  /** The target benchmark, when the caller already holds it (saves a read). */
+  existingBenchmark?: Benchmark;
+}
+
+export async function saveDraft(draft: TestCaseDraft, opts: SaveDraftOptions = {}): Promise<SaveDraftResult> {
   const testCase = await asyncTestCaseStorage.create(draftToTestCaseInput(draft));
-  onStored?.(testCase);
+  opts.onStored?.(testCase);
   const target = draft.benchmark;
   if (!target) return { testCase };
   try {
@@ -40,7 +47,7 @@ export async function saveDraft(draft: TestCaseDraft, onStored?: (testCase: Test
       });
       return { testCase, benchmark };
     }
-    const existing = await asyncBenchmarkStorage.getById(target.id);
+    const existing = opts.existingBenchmark?.id === target.id ? opts.existingBenchmark : await asyncBenchmarkStorage.getById(target.id);
     if (!existing) throw new Error(`benchmark "${target.name}" no longer exists`);
     const ids = Array.from(new Set([...(existing.testCaseIds || []), testCase.id]));
     const updated = await asyncBenchmarkStorage.updateTestCases(existing.id, ids);

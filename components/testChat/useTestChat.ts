@@ -49,9 +49,14 @@ export interface UseTestChat {
   /** Why the conversation is guided (no model). */
   guidedReason?: string;
   busy: boolean;
-  /** The person said the agent's answer was right (taps "Yes, correct"). */
+  /** The person said the agent's answer was right (taps "Yes, correct", or confirms on the draft card). */
   answerConfirmedCorrect: boolean;
+  confirmAnswerCorrect(): void;
+  /** Benchmarks the person can save into (the server's list in model mode). */
+  benchmarks: BenchmarkOption[];
   reply(text: string): void;
+  /** Drop the model and carry on with the guided questions from the start (after a model failure). */
+  continueGuided(): void;
   stop(): void;
   /** Replace the draft shown on the last draft message (after "Edit details"). */
   setDraft(draft: TestCaseDraft): void;
@@ -61,8 +66,13 @@ let seq = 0;
 const mid = () => `m-${Date.now().toString(36)}-${++seq}`;
 
 export function useTestChat(input: { traceId: string; spans: Span[]; serviceName?: string; benchmarks: BenchmarkOption[] }): UseTestChat {
-  const { traceId, spans, serviceName, benchmarks } = input;
-  const brief = useMemo(() => buildTraceBrief(spans, { traceId, serviceName }), [spans, traceId, serviceName]);
+  const { traceId, spans, serviceName } = input;
+  // Until the server answers, the page's own spans give an instant opening. Once
+  // prepare returns, the SERVER's brief is the one the conversation is about.
+  const localBrief = useMemo(() => buildTraceBrief(spans, { traceId, serviceName }), [spans, traceId, serviceName]);
+  const [serverInterview, setServerInterview] = useState<{ brief: TraceBrief; benchmarks: BenchmarkOption[] } | null>(null);
+  const brief = serverInterview?.brief ?? localBrief;
+  const benchmarks = serverInterview?.benchmarks ?? input.benchmarks;
   const page = useMemo<AskPageContext>(() => ({
     route: `/agent-traces?traceId=${encodeURIComponent(traceId)}`,
     params: { traceId },
@@ -70,10 +80,14 @@ export function useTestChat(input: { traceId: string; spans: Span[]; serviceName
     intent: 'test-from-trace',
   }), [traceId]);
 
+  const shownOpening = useRef('');
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    const o = openingTurn(brief);
+    const o = openingTurn(localBrief);
+    shownOpening.current = o.say;
     return [{ id: mid(), role: 'assistant', text: o.say, options: o.options }];
   });
+  /** Synchronous: the person has sent at least one reply. */
+  const replied = useRef(false);
   const [mode, setMode] = useState<ChatMode>('checking');
   const [model, setModel] = useState<string | undefined>();
   const [guidedReason, setGuidedReason] = useState<string | undefined>();
@@ -85,6 +99,10 @@ export function useTestChat(input: { traceId: string; spans: Span[]; serviceName
   const guided = useRef<GuidedState>(initialGuidedState(brief));
   const modelTurns = useRef(0);
   const aborter = useRef<AbortController | null>(null);
+  /** Synchronous: two taps in one frame must not send two replies. */
+  const sending = useRef(false);
+  /** Set when the server's opening replaced the one on screen while a reply was on its way. */
+  const openingReplaced = useRef(false);
   const modeRef = useRef<ChatMode>('checking');
   const setModeBoth = (m: ChatMode) => { modeRef.current = m; setMode(m); };
 
@@ -96,6 +114,18 @@ export function useTestChat(input: { traceId: string; spans: Span[]; serviceName
         if (cancelled) return;
         sessionId.current = p.sessionId;
         setModel(p.model);
+        if (p.interview) {
+          setServerInterview({ brief: p.interview.brief, benchmarks: p.interview.benchmarks });
+          // The model is told it opened with the SERVER's text. If the page showed
+          // something else (different spans loaded), show the server's — and if the
+          // person already answered the old one, take that answer back.
+          const opening = p.interview.opening;
+          if (opening.say !== shownOpening.current) {
+            shownOpening.current = opening.say;
+            if (replied.current) { openingReplaced.current = true; replied.current = false; }
+            setMessages([{ id: mid(), role: 'assistant', text: opening.say, options: opening.options }]);
+          }
+        }
         setModeBoth('model');
       })
       .catch((e: any) => {
@@ -126,14 +156,18 @@ export function useTestChat(input: { traceId: string; spans: Span[]; serviceName
 
   const reply = useCallback((textIn: string) => {
     const text = textIn.trim();
-    if (!text || busy) return;
+    if (!text || sending.current) return;
+    sending.current = true;
+    replied.current = true;
     setMessages((prev) => [...prev.map((m) => ({ ...m, options: undefined })), { id: mid(), role: 'user', text }]);
-    if (text === VERDICT_OPTIONS.yes) setConfirmed(true);
 
     (async () => {
       setBusy(true);
       try {
         if (preparing.current) await preparing.current;
+        // The opening changed under the person's finger: their answer was to the old text. Ask again.
+        if (openingReplaced.current) { openingReplaced.current = false; return; }
+        if (text === VERDICT_OPTIONS.yes) setConfirmed(true);
         if (modeRef.current !== 'model') { guidedReply(text); return; }
 
         const id = mid();
@@ -168,10 +202,23 @@ export function useTestChat(input: { traceId: string; spans: Span[]; serviceName
           if (aborter.current === controller) aborter.current = null;
         }
       } finally {
+        sending.current = false;
         setBusy(false);
       }
     })();
-  }, [busy, brief, page, patch, guidedReply]);
+  }, [brief, page, patch, guidedReply]);
+
+  const confirmAnswerCorrect = useCallback(() => setConfirmed(true), []);
+
+  const continueGuided = useCallback(() => {
+    if (sending.current) return;
+    guided.current = initialGuidedState(brief);
+    setConfirmed(false);
+    setGuidedReason('The model stopped answering.');
+    setModeBoth('guided');
+    const o = openingTurn(brief);
+    setMessages((prev) => [...prev.map((m) => ({ ...m, options: undefined, draft: undefined, error: undefined })), { id: mid(), role: 'assistant', text: `Carrying on without the model — from the start, so nothing is assumed.\n\n${o.say}`, options: o.options }]);
+  }, [brief]);
 
   const stop = useCallback(() => aborter.current?.abort(), []);
 
@@ -184,5 +231,5 @@ export function useTestChat(input: { traceId: string; spans: Span[]; serviceName
     });
   }, []);
 
-  return { brief, messages, mode, model, guidedReason, busy, answerConfirmedCorrect, reply, stop, setDraft };
+  return { brief, benchmarks, messages, mode, model, guidedReason, busy, answerConfirmedCorrect, confirmAnswerCorrect, reply, continueGuided, stop, setDraft };
 }

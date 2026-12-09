@@ -22,7 +22,7 @@ import { asyncBenchmarkStorage } from '@/services/storage/asyncBenchmarkStorage'
 import { describeCheck, validateDraft, type TestCaseDraft } from '@/services/testAuthoring/draft';
 import { saveDraft, type SaveDraftResult } from '@/services/testAuthoring/saveDraft';
 import { formatMs } from '@/services/testAuthoring/traceBrief';
-import type { BenchmarkOption } from '@/services/testAuthoring/interview';
+import { INTERVIEW_RULES, type BenchmarkOption } from '@/services/testAuthoring/interview';
 import type { Span, TestCase } from '@/types';
 import { AskMarkdown } from '@/components/ask/AskShared';
 import { useTestChat, type ChatMessage } from './useTestChat';
@@ -59,6 +59,8 @@ const TestChatBody: React.FC<TestChatSheetProps & { benchmarks: BenchmarkOption[
   const [saved, setSaved] = useState<SaveDraftResult | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** Synchronous: a double tap on Save must store one test case. */
+  const savingRef = useRef(false);
   const logRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -92,21 +94,28 @@ const TestChatBody: React.FC<TestChatSheetProps & { benchmarks: BenchmarkOption[
   };
 
   const save = async (draft: TestCaseDraft) => {
-    if (saving || saved) return;
+    if (savingRef.current || saved) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     try {
-      const result = await saveDraft(draft, onCreated);
+      const result = await saveDraft(draft, { onStored: onCreated });
       setSaved(result);
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : 'Failed to save the test case');
+      savingRef.current = false; // nothing was stored: Save may be pressed again
     } finally {
       setSaving(false);
     }
   };
 
+  // The model may ask at most three follow-ups. A fourth question gets one thing to tap: "Draft it now".
+  const followUps = messages.filter((m, i) => i > 0 && m.role === 'assistant' && !m.draft && !m.error && !m.streaming).length;
+  const overBudget = mode === 'model' && lastDraftIndex < 0 && followUps > INTERVIEW_RULES.maxFollowUps;
+  const DRAFT_NOW = 'Draft it now';
+
   const footer = mode === 'model'
-    ? `Replies are written by ${shortModel(model)} from this trace. Nothing is saved until you press Save.`
+    ? `When you reply, your words and a summary of this trace go to ${shortModel(model)}. Nothing is saved until you press Save.`
     : mode === 'guided'
       ? 'Guided questions — no model is used. Nothing is saved until you press Save.'
       : 'Nothing is sent to a model until you reply.';
@@ -151,9 +160,9 @@ const TestChatBody: React.FC<TestChatSheetProps & { benchmarks: BenchmarkOption[
           {messages.map((m, i) => (
             <React.Fragment key={m.id}>
               <Bubble message={m} />
-              {m.role === 'assistant' && m.options?.length && i === lastIndex && !saved ? (
+              {m.role === 'assistant' && !m.streaming && !m.error && (m.options?.length || overBudget) && i === lastIndex && !saved && !m.draft ? (
                 <div className="flex flex-wrap gap-1.5 self-start" data-testid="test-chat-options">
-                  {m.options.map((o) => (
+                  {(overBudget ? [DRAFT_NOW] : m.options ?? []).map((o) => (
                     <button key={o} type="button" disabled={busy} onClick={() => send(o)} className="min-h-[36px] rounded-full border border-primary/60 bg-primary/10 px-3 py-1.5 text-left text-[13.5px] text-foreground hover:bg-primary/20 disabled:opacity-50" data-testid="test-chat-option">
                       {o}
                     </button>
@@ -163,7 +172,8 @@ const TestChatBody: React.FC<TestChatSheetProps & { benchmarks: BenchmarkOption[
               {m.draft && i === lastDraftIndex ? (
                 <DraftCard
                   draft={m.draft}
-                  issues={validateDraft(m.draft, brief, { answerConfirmedCorrect: chat.answerConfirmedCorrect })}
+                  issues={validateDraft(m.draft, brief, { answerConfirmedCorrect: chat.answerConfirmedCorrect, knownBenchmarkIds: chat.benchmarks.map((b) => b.id) })}
+                  onConfirmAnswer={chat.confirmAnswerCorrect}
                   saving={saving}
                   saved={saved}
                   error={saveError}
@@ -173,9 +183,14 @@ const TestChatBody: React.FC<TestChatSheetProps & { benchmarks: BenchmarkOption[
                 />
               ) : null}
               {m.error && i === lastIndex ? (
-                <button type="button" className="self-start rounded-full border px-3 py-1.5 text-xs hover:bg-accent" onClick={() => { const last = [...messages].reverse().find((x) => x.role === 'user'); if (last) chat.reply(last.text); }} data-testid="test-chat-retry">
-                  Try again
-                </button>
+                <div className="flex flex-wrap gap-1.5 self-start">
+                  <button type="button" className="min-h-[36px] rounded-full border px-3 text-[13.5px] hover:bg-accent" onClick={() => { const last = [...messages].reverse().find((x) => x.role === 'user'); if (last) chat.reply(last.text); }} data-testid="test-chat-retry">
+                    Try again
+                  </button>
+                  <button type="button" className="min-h-[36px] rounded-full border px-3 text-[13.5px] hover:bg-accent" onClick={chat.continueGuided} data-testid="test-chat-continue-guided">
+                    Continue without the model
+                  </button>
+                </div>
               ) : null}
             </React.Fragment>
           ))}
@@ -240,8 +255,10 @@ const DraftCard: React.FC<{
   onSave: () => void;
   onEdit: () => void;
   onDone: () => void;
-}> = ({ draft, issues, saving, saved, error, onSave, onEdit, onDone }) => {
+  onConfirmAnswer: () => void;
+}> = ({ draft, issues, saving, saved, error, onSave, onEdit, onDone, onConfirmAnswer }) => {
   const errors = issues.filter((i) => i.level === 'error');
+  const echo = errors.some((e) => e.code === 'echoes_agent_answer');
   const warnings = issues.filter((i) => i.level === 'warning');
   return (
     <div className="self-stretch rounded-xl border border-emerald-600/50 bg-emerald-500/5 p-3 text-[13.5px]" data-testid="test-chat-draft">
@@ -256,6 +273,7 @@ const DraftCard: React.FC<{
           {draft.checks.length
             ? draft.checks.map((c, i) => <div key={i}>✓ {describeCheck(c)}{c.kind === 'max_latency_ms' ? <span className="text-muted-foreground"> (SDK file only)</span> : null}</div>)
             : 'Judge only'}
+          {draft.checks.some((c) => c.kind !== 'max_latency_ms') ? <div className="text-[11.5px] text-muted-foreground" data-testid="test-chat-draft-checks-note">Read by the judge in a stored case; asserted in the SDK file.</div> : null}
         </Row>
         <Row label="Benchmark" testId="test-chat-draft-benchmark">{draft.benchmark ? `${draft.benchmark.name}${draft.benchmark.isNew ? ' (new)' : ''}` : 'None'}</Row>
         <Row label="Source">trace {draft.sourceTraceId.slice(0, 8)}…</Row>
@@ -266,6 +284,11 @@ const DraftCard: React.FC<{
       {errors.map((e) => (
         <p key={e.code} className="mt-2 text-xs text-red-500" data-testid="test-chat-draft-blocker">{e.message}</p>
       ))}
+      {echo && !saved ? (
+        <button type="button" onClick={onConfirmAnswer} className="mt-1.5 min-h-[36px] rounded-lg border border-amber-500/60 px-3 text-[13px] hover:bg-amber-500/10" data-testid="test-chat-confirm-answer">
+          The agent's answer was correct — keep it
+        </button>
+      ) : null}
       {error ? <p className="mt-2 text-xs text-red-500" role="alert" data-testid="test-chat-save-error">{error}</p> : null}
       {saved ? (
         <div className="mt-2.5 space-y-2" data-testid="test-chat-saved">

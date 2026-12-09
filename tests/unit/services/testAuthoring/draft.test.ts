@@ -70,12 +70,20 @@ describe('validateDraft', () => {
     ]);
   });
 
-  it('the agent\'s own answer as the expectation is flagged unless the human said it was correct', () => {
+  it('the agent\'s own answer as the expectation BLOCKS saving until the human says it was correct', () => {
     const echo = draft({ expectedOutcomes: ['Says refunds take 5 business days once the return arrives at the warehouse'] });
-    expect(validateDraft(echo, brief).map((i) => i.code)).toEqual(['echoes_agent_answer']);
+    expect(validateDraft(echo, brief)).toEqual([{ level: 'error', code: 'echoes_agent_answer', message: expect.stringContaining('Confirm that answer was correct') }]);
     expect(validateDraft(echo, brief, { answerConfirmedCorrect: true })).toEqual([]);
     // A correction that shares most words but changes the number is NOT an echo.
     expect(validateDraft(draft(), brief)).toEqual([]);
+  });
+
+  it('a benchmark id the person cannot save into blocks saving; a new benchmark and a listed one do not', () => {
+    const known = { knownBenchmarkIds: ['b1', 'b2'] };
+    expect(validateDraft(draft({ benchmark: { id: 'b9', name: 'Someone else\'s' } }), brief, known).map((i) => [i.level, i.code])).toEqual([['error', 'unknown_benchmark']]);
+    expect(validateDraft(draft({ benchmark: { id: 'b2', name: 'Refund FAQs' } }), brief, known)).toEqual([]);
+    expect(validateDraft(draft({ benchmark: { name: 'Brand new', isNew: true } }), brief, known)).toEqual([]);
+    expect(validateDraft(draft({ benchmark: { id: 'b9', name: 'x' } }), brief)).toEqual([]); // no list given (CLI validates server-side)
   });
 
   it('echoes()', () => {
