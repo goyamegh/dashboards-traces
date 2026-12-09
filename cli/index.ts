@@ -40,6 +40,7 @@ import {
   createSetupCommand,
   createWorkflowCommand,
   createImportCommand,
+  createTestCaseCommand,
 } from './commands/index.js';
 
 // Get package.json for version
@@ -177,6 +178,8 @@ ${chalk.cyan.bold('Agent Profiling:')}
 ${chalk.cyan.bold('Importing:')}
   ${chalk.yellow('agent-health import')} ${chalk.gray('--from holmesgpt')}     Import HolmesGPT test cases from GitHub
   ${chalk.yellow('agent-health import')} ${chalk.gray('--from holmesgpt --source <path>')}  Import from local fixtures
+  ${chalk.yellow('agent-health test-case from-trace')} ${chalk.gray('<traceId> --expect "…"')}  Create a test case from a trace
+  ${chalk.yellow('agent-health test-case from-trace')} ${chalk.gray('<traceId> --emit <f.eval.ts>')}  Write an SDK stub from a trace
 
 ${chalk.cyan.bold('Maintenance:')}
   ${chalk.yellow('agent-health migrate')}                Migrate legacy benchmark data to current format
@@ -291,6 +294,7 @@ program.addCommand(createSetupCommand());
 program.addCommand(createProfileCommand());
 program.addCommand(createWorkflowCommand());
 program.addCommand(createImportCommand());
+program.addCommand(createTestCaseCommand());
 
 // Add serve command as an alias for the default action
 program

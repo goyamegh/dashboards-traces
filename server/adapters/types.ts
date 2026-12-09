@@ -66,6 +66,8 @@ export interface TestCaseSearchFilters {
   difficulty?: string;
   isPromoted?: boolean;
   textSearch?: string;
+  /** Reverse lookup: test cases created from this trace (`TestCase.sourceTraceId`). */
+  sourceTraceId?: string;
 }
 
 export interface RunSearchFilters {

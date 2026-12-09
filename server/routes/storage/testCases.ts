@@ -56,6 +56,11 @@ function validateTestCaseCreate(body: any): string | null {
   if (!body.name || typeof body.name !== 'string' || !body.name.trim()) {
     return 'Test case name is required';
   }
+  for (const key of ['sourceTraceId', 'sourceSpanId'] as const) {
+    if (body[key] !== undefined && (typeof body[key] !== 'string' || !body[key].trim())) {
+      return `${key} must be a non-empty string`;
+    }
+  }
   return null;
 }
 
@@ -97,17 +102,23 @@ function getSampleTestCases(): TestCase[] {
 
 // GET /api/storage/test-cases - List all (latest versions) or filter by IDs
 // Query params:
-//   ids       - comma-separated IDs to filter by
-//   fields    - 'summary' for lightweight list-view payload
-//   size      - page size (default: all results)
-//   after     - cursor token for pagination (ID-based cursor)
+//   ids           - comma-separated IDs to filter by
+//   sourceTraceId - only test cases created from this trace (reverse lookup;
+//                   never includes sample data)
+//   fields        - 'summary' for lightweight list-view payload
+//   size          - page size (default: all results)
+//   after         - cursor token for pagination (ID-based cursor)
 router.get('/api/storage/test-cases', async (req: Request, res: Response) => {
   try {
-    const { ids, fields, size: sizeParam, after } = req.query;
+    const { ids, fields, size: sizeParam, after, sourceTraceId } = req.query;
     const filterIds = ids ? (ids as string).split(',').filter(Boolean) : null;
     const isSummary = fields === 'summary';
     const pageSize = sizeParam ? parseInt(sizeParam as string, 10) : null;
     const afterCursor = after as string | undefined;
+
+    if (sourceTraceId !== undefined && (typeof sourceTraceId !== 'string' || !sourceTraceId.trim())) {
+      return res.status(400).json({ error: 'sourceTraceId must be a non-empty string' });
+    }
 
     let realData: TestCase[] = [];
     const warnings: string[] = [];
@@ -116,6 +127,31 @@ router.get('/api/storage/test-cases', async (req: Request, res: Response) => {
     const storageConfigured = storage.isConfigured();
     let totalCount: number | null = null;
     let nextAfter: string | null = null;
+
+    if (typeof sourceTraceId === 'string') {
+      // Reverse lookup: "which test cases were created from trace X". Exact
+      // match on `sourceTraceId`; sample data never comes from a trace.
+      let items: TestCase[] = [];
+      if (storageConfigured) {
+        try {
+          items = (await storage.testCases.search({ sourceTraceId: sourceTraceId.trim() })).items;
+          storageReachable = true;
+        } catch (e: any) {
+          console.warn('[StorageAPI] Storage unavailable for sourceTraceId lookup:', e.message);
+          warnings.push(`Storage unavailable: ${e.message}`);
+        }
+      }
+      if (isSummary) items = items.map(toSummary);
+      const meta: StorageMetadata = {
+        storageConfigured,
+        storageReachable,
+        realDataCount: items.length,
+        sampleDataCount: 0,
+        sampleDataIncluded: false,
+        ...(warnings.length > 0 && { warnings }),
+      };
+      return res.json({ testCases: items, total: items.length, meta });
+    }
 
     // Fetch from storage backend
     if (storageConfigured) {
@@ -346,6 +382,9 @@ router.post('/api/storage/test-cases', async (req: Request, res: Response) => {
     if (validationError) {
       return res.status(400).json({ error: validationError });
     }
+    // Stored exactly as the reverse lookup compares them.
+    if (typeof testCase.sourceTraceId === 'string') testCase.sourceTraceId = testCase.sourceTraceId.trim();
+    if (typeof testCase.sourceSpanId === 'string') testCase.sourceSpanId = testCase.sourceSpanId.trim();
 
     const storage = getStorageModule();
     const created = await storage.testCases.create(testCase);

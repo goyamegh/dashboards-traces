@@ -132,6 +132,9 @@ module.exports = {
     'components/TestCaseDefinition.tsx',
     'components/ContextDispositionGroups.tsx',
     'components/TestCaseDetailPanel.tsx',
+    // "Add as test case" dialog (test case from a trace): focused RTL suite
+    // in tests/unit/components/traces/CreateTestCaseFromTraceDialog.test.ts.
+    'components/traces/CreateTestCaseFromTraceDialog.tsx',
     // Benchmark case-review has focused RTL coverage for suite health,
     // filtering, selected-case details, heat strips, and mobile paging.
     'components/evals3/BenchmarkCaseDefinition.tsx',
