@@ -633,8 +633,9 @@ select:focus {
     min-width: 40px;
   }
 
-  /* Radix overlays must fit inside the phone viewport. */
-  [role="dialog"] {
+  /* Radix overlays must fit inside the phone viewport. A full-screen sheet
+     (data-sheet="full", e.g. the "New test" chat) IS the viewport. */
+  [role="dialog"]:not([data-sheet="full"]) {
     max-width: calc(100vw - 1rem) !important;
     max-height: calc(100dvh - 1rem) !important;
     overflow-y: auto;

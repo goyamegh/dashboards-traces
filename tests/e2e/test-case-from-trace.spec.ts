@@ -106,6 +106,13 @@ async function expandTrace(page: import('@playwright/test').Page, traceId: strin
   await expect(page.getByTestId('add-as-test-case')).toBeVisible();
 }
 
+/** "Add as test case" opens the chat; the form is one tap away ("Form"). */
+async function openForm(page: import('@playwright/test').Page) {
+  await page.getByTestId('add-as-test-case').click();
+  await page.getByTestId('test-chat-open-form').click();
+  await expect(page.getByTestId('from-trace-dialog')).toBeVisible();
+}
+
 test.describe('Create a test case from a trace', () => {
   test.beforeEach(async ({ page }) => {
     await stubTraces(page);
@@ -117,7 +124,7 @@ test.describe('Create a test case from a trace', () => {
 
     // Nothing links to this trace yet.
     await expect(page.getByTestId('trace-linked-test-cases')).toHaveCount(0);
-    await page.getByTestId('add-as-test-case').click();
+    await openForm(page);
     const dialog = page.getByTestId('from-trace-dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByTestId('from-trace-trace-id')).toHaveText(T.refund);
@@ -191,7 +198,7 @@ test.describe('Create a test case from a trace', () => {
   test('a trace with no recorded user input opens with an empty prompt and says why', async ({ page }) => {
     await page.goto('/agent-traces');
     await expandTrace(page, T.noInput);
-    await page.getByTestId('add-as-test-case').click();
+    await openForm(page);
     const dialog = page.getByTestId('from-trace-dialog');
     await expect(dialog.getByTestId('from-trace-prompt')).toHaveValue('');
     await expect(dialog.getByTestId('from-trace-prompt-reason')).toContainText('no user input recorded in this trace');
@@ -205,7 +212,7 @@ test.describe('Create a test case from a trace', () => {
   test('identical prompts in two traces: the case belongs to the trace it was created from', async ({ page, testData }) => {
     await page.goto('/agent-traces');
     await expandTrace(page, T.refundTwin);
-    await page.getByTestId('add-as-test-case').click();
+    await openForm(page);
     const dialog = page.getByTestId('from-trace-dialog');
     await expect(dialog.getByTestId('from-trace-prompt')).toHaveValue(PROMPT); // same prompt as the sibling trace
     const caseName = uniqueTestName('from-trace-twin');

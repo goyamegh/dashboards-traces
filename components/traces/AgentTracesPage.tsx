@@ -290,6 +290,8 @@ const TraceRow: React.FC<TraceRowProps> = ({ trace, onSelect, isSelected, isExpa
 interface ExpandedTraceRowProps {
   trace: TraceTableRow;
   onClose: () => void;
+  /** Open the "New test" chat straight away (`/agent-traces?traceId=…&newTest=1`). Opening it calls no model. */
+  openTestChat?: boolean;
 }
 
 /**
@@ -300,12 +302,12 @@ interface ExpandedTraceRowProps {
  * page-level bottom drawer (so they get full horizontal width and don't
  * compete with the trace list above).
  */
-const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) => {
+const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose, openTestChat }) => {
   const [selectedSpan, setSelectedSpan] = useState<Span | null>(null);
   const [expandedSpans, setExpandedSpans] = useState<Set<string>>(new Set());
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   // "Add as test case" opens the chat; the form is its "Edit details" / "Form" fallback.
-  const [testChatOpen, setTestChatOpen] = useState(false);
+  const [testChatOpen, setTestChatOpen] = useState(!!openTestChat);
   const [addTestCaseOpen, setAddTestCaseOpen] = useState(false);
   const [formDraft, setFormDraft] = useState<TestCaseDraft | undefined>(undefined);
   // Test cases already created from this trace ("Add as test case" / CLI
@@ -1722,6 +1724,7 @@ export const AgentTracesPage: React.FC = () => {
                           <ExpandedTraceRow
                             trace={trace}
                             onClose={handleCollapseExpandedTrace}
+                            openTestChat={trace.traceId === pinnedTraceId && searchParams.get('newTest') === '1'}
                           />
                         )}
                       </React.Fragment>

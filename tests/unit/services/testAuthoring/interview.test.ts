@@ -122,6 +122,9 @@ describe('lintTurn', () => {
     expect(lintTurn({ say: 'Which benchmark?', options: [] })).toContain('question_without_options');
     expect(lintTurn({ say: '', options: [] })).toContain('empty');
     expect(lintTurn({ say: 'Which benchmark?', options: ['Refund FAQs', 'No benchmark'] })).toEqual([]);
+    // A number that is in neither the brief nor the person's words was invented by the model.
+    expect(lintTurn({ say: 'What should it say?', options: ['Says 10 business days'] }, 1, 'Refunds take 5 business days')).toEqual(['ungrounded_number']);
+    expect(lintTurn({ say: 'What should it say?', options: ['Says 5 business days'] }, 1, 'Refunds take 5 business days')).toEqual([]);
   });
 });
 

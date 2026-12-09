@@ -17,7 +17,7 @@
  * Prints a transcript and a JSON summary; exits 1 when a hard rule is broken.
  */
 
-import { buildTraceBrief } from '../../services/testAuthoring/traceBrief';
+import { buildTraceBrief, renderTraceBrief } from '../../services/testAuthoring/traceBrief';
 import { countWords, lintTurn, openingTurn, parseInterviewTurn, INTERVIEW_RULES, type InterviewTurn } from '../../services/testAuthoring/interview';
 import { echoes, validateDraft } from '../../services/testAuthoring/draft';
 import { helpCenterTrace, HELP_CENTER } from '../fixtures/testAuthoring/helpCenterTrace';
@@ -92,8 +92,10 @@ async function main() {
     let model = '';
     const stats = { turns: 0, followUps: 0, maxWords: 0, violations: [] as string[], latenciesMs: [] as number[], firstTokenMs: [] as number[] };
     let draft = turn.draft;
+    let grounding = renderTraceBrief(brief);
     for (const reply of persona.replies) {
       const text = reply(turn);
+      grounding += `\n${text}`; // the person's own words are fair game for later options
       console.log(`YOU  ▸ ${text}`);
       const r = await ask({ question: text, pageContext, sessionId });
       sessionId = r.sessionId; model = r.model;
@@ -101,7 +103,7 @@ async function main() {
       const rawOptions = (/```ah-options\s*([\s\S]*?)```/.exec(r.answer)?.[1] ?? '[]');
       let rawCount = turn.options.length;
       try { rawCount = JSON.parse(rawOptions).length; } catch { /* keep */ }
-      const violations = lintTurn(turn, rawCount);
+      const violations = lintTurn(turn, rawCount, grounding);
       stats.turns += 1;
       stats.maxWords = Math.max(stats.maxWords, countWords(turn.say));
       stats.latenciesMs.push(r.ms);

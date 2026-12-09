@@ -102,7 +102,8 @@ function writeScript(res: http.ServerResponse, s: Exclude<BedrockScript, { kind:
   res.end();
 }
 
-export async function startFakeBedrock(): Promise<FakeBedrock> {
+/** `port` 0 (default) = any free port; a fixed port lets a server started earlier already point at it. */
+export async function startFakeBedrock(port = 0): Promise<FakeBedrock> {
   const requests: BedrockRequest[] = [];
   let current: BedrockScript | ((req: BedrockRequest) => BedrockScript) = { kind: 'text', text: 'ok' };
   const held: http.ServerResponse[] = [];
@@ -127,7 +128,7 @@ export async function startFakeBedrock(): Promise<FakeBedrock> {
       writeScript(res, s);
     });
   });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', () => resolve()); });
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     url,

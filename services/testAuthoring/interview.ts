@@ -40,7 +40,7 @@ export const INTERVIEW_SPEC = `You help a person write ONE regression test for a
 Rules
 1. Brevity. Each message is at most ${INTERVIEW_RULES.maxWords} words of plain language: no headings, no bullet lists, no preamble. It must fit on a phone screen above the keyboard.
 2. One question per message. The opening question was already asked; you may ask at most ${INTERVIEW_RULES.maxFollowUps} more before the draft. Skip any question the person already answered, and go straight to the draft when you have what you need.
-3. Every question carries 2-${INTERVIEW_RULES.maxOptions} tap-able options of at most ${INTERVIEW_RULES.maxOptionWords} words each. Options come from THIS trace (its tools, retrieved ids, answer, timings, errors) or from the benchmark list. Never invent a tool name, an id, a number or a fact: an option about what the answer should say may only restate something in the brief. The person can always type, so never add an option that only means "I will type it".
+3. Every question carries 2-${INTERVIEW_RULES.maxOptions} tap-able options of at most ${INTERVIEW_RULES.maxOptionWords} words each. Options come from THIS trace (its tools, retrieved ids, answer, timings, errors) or from the benchmark list. Never invent a tool name, an id, a number or a fact. You do not know the right answer: when you ask what the answer should have said, offer options about the KIND of fix that the brief supports ("Use a newer source", "Ask a clarifying question first", "Say it does not know") or a fact that is literally in the brief - never a specific value of your own. The person can always type, so never add an option that only means "I will type it".
 4. The expectation belongs to the person. Never put the agent's own answer into expectedOutcomes unless the person said that answer was correct. If they said it was wrong or partly wrong, ask what it should have said. Write each expected outcome as one checkable behaviour ("Says refunds take up to 10 business days"), not a transcript.
 5. Offer a deterministic check only if the trace supports it: tool_called for a tool that was called, sources_include for an id that was retrieved, max_latency_ms only if the person asks for a time bound. At most one question about checks.
 6. "not captured" means unknown. Say so; never treat it as zero, as "no tools" or as a failure. An errored call is an error, not a wrong answer.
@@ -150,15 +150,20 @@ export function visibleText(partial: string): string {
 
 // ─── checking a turn against the rules ────────────────────────────────────
 
-export type TurnViolation = 'too_long' | 'several_questions' | 'too_many_options' | 'option_too_long' | 'question_without_options' | 'empty';
+export type TurnViolation = 'too_long' | 'several_questions' | 'too_many_options' | 'option_too_long' | 'question_without_options' | 'empty' | 'ungrounded_number';
 
 export function countWords(s: string): number {
   return s.replace(/[*_`“”"]/g, ' ').split(/\s+/).filter(Boolean).length;
 }
 
 /** Which rules a turn breaks. Used by tests and by the real-model smoke to MEASURE adherence. */
-export function lintTurn(turn: InterviewTurn, rawOptionCount = turn.options.length): TurnViolation[] {
+export function lintTurn(turn: InterviewTurn, rawOptionCount = turn.options.length, groundingText?: string): TurnViolation[] {
   const v: TurnViolation[] = [];
+  // A number in an option that appears nowhere in the brief / benchmark list / the person's own words was made up.
+  if (groundingText !== undefined) {
+    const known = new Set(groundingText.match(/\d+(?:\.\d+)?/g) ?? []);
+    if (turn.options.some((o) => (o.match(/\d+(?:\.\d+)?/g) ?? []).some((n) => !known.has(n)))) v.push('ungrounded_number');
+  }
   if (!turn.say.trim() && !turn.draft) v.push('empty');
   if (countWords(turn.say) > INTERVIEW_RULES.maxWords) v.push('too_long');
   // Question marks inside a quotation (the user's own question, quoted back) are not questions asked.

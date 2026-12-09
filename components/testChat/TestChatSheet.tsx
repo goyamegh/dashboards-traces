@@ -14,6 +14,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { ArrowUp, Check, ChevronDown, Loader2, Square, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -65,6 +66,13 @@ const TestChatBody: React.FC<TestChatSheetProps & { benchmarks: BenchmarkOption[
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, saved]);
 
+  // The page behind must not scroll (or show its scrollbars) under the sheet.
+  useEffect(() => {
+    const { overflow } = document.documentElement.style;
+    document.documentElement.style.overflow = 'hidden';
+    return () => { document.documentElement.style.overflow = overflow; };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -103,9 +111,12 @@ const TestChatBody: React.FC<TestChatSheetProps & { benchmarks: BenchmarkOption[
       ? 'Guided questions — no model is used. Nothing is saved until you press Save.'
       : 'Nothing is sent to a model until you reply.';
 
-  return (
-    <div className="fixed inset-0 z-50 flex bg-black/60 sm:items-center sm:justify-center" data-ask-ui data-testid="test-chat" role="dialog" aria-modal="true" aria-label="New test from trace">
-      <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-background text-foreground shadow-2xl sm:h-[min(740px,92vh)] sm:w-[420px] sm:rounded-2xl sm:border">
+  // A portal: the trace row lives inside a table with its own stacking /
+  // overflow context, which would clip a fixed sheet and let sticky headers
+  // bleed through it.
+  return createPortal(
+    <div className="fixed inset-x-0 top-0 z-[100] flex h-[100dvh] bg-black/60 sm:items-center sm:justify-center" data-ask-ui data-sheet="full" data-testid="test-chat" role="dialog" aria-modal="true" aria-label="New test from trace">
+      <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground shadow-2xl sm:h-[min(740px,92vh)] sm:w-[420px] sm:rounded-2xl sm:border">
         <header className="flex items-center gap-2 border-b px-3 py-2.5">
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold leading-tight">New test</div>
@@ -190,7 +201,8 @@ const TestChatBody: React.FC<TestChatSheetProps & { benchmarks: BenchmarkOption[
         </form>
         <div className="px-3 pb-2 text-center text-[10.5px] leading-snug text-muted-foreground" data-testid="test-chat-footer" data-mode={mode}>{footer}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 
