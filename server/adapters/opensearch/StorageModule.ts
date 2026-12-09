@@ -315,6 +315,8 @@ class OpenSearchTestCaseOperations implements ITestCaseOperations {
         index: this.index,
         body: {
           size: 1000,
+          // Latest versions first, so even a truncated page dedups to the current version of each case.
+          sort: [{ version: { order: 'desc' } }],
           query: {
             bool: {
               should: [

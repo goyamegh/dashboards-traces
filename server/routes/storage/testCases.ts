@@ -382,6 +382,9 @@ router.post('/api/storage/test-cases', async (req: Request, res: Response) => {
     if (validationError) {
       return res.status(400).json({ error: validationError });
     }
+    // Stored exactly as the reverse lookup compares them.
+    if (typeof testCase.sourceTraceId === 'string') testCase.sourceTraceId = testCase.sourceTraceId.trim();
+    if (typeof testCase.sourceSpanId === 'string') testCase.sourceSpanId = testCase.sourceSpanId.trim();
 
     const storage = getStorageModule();
     const created = await storage.testCases.create(testCase);

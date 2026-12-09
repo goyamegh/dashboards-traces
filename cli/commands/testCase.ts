@@ -95,6 +95,8 @@ export function createTestCaseCommand(): Command {
       const serverResult = await ensureServer(config.server);
       const cleanup = createServerCleanup(serverResult, config.server.reuseExistingServer === false);
 
+      // Failures inside the try set `process.exitCode` and return (never
+      // `process.exit`), so `finally` still stops a server this command started.
       try {
         const client = new ApiClient(serverResult.baseUrl);
         const traces = await client.fetchTraces({ traceId, size: 1000 });
@@ -102,7 +104,8 @@ export function createTestCaseCommand(): Command {
         if (spans.length === 0) {
           console.error(chalk.red(`\n  Error: No spans found for trace ${traceId}.`));
           console.log(chalk.gray('  Check the trace id and the observability source configured for this server.\n'));
-          process.exit(1);
+          process.exitCode = 1;
+          return;
         }
         const serviceName = spans.find(s => s.attributes?.['service.name'])?.attributes?.['service.name'] as string | undefined;
         const seed = extractTestCaseSeedFromTrace(spans, serviceName);
@@ -131,7 +134,8 @@ export function createTestCaseCommand(): Command {
         if (!seed.prompt) {
           console.error(chalk.red(`\n  Error: ${capitalize(seed.reason || 'no user input recorded in this trace')} — nothing to use as the prompt.`));
           console.log(chalk.gray('  Use --emit <file.eval.ts> to write a stub and fill in the prompt by hand.\n'));
-          process.exit(1);
+          process.exitCode = 1;
+          return;
         }
 
         const testCase = await client.createTestCase({
@@ -152,24 +156,32 @@ export function createTestCaseCommand(): Command {
         console.log(chalk.gray(`  Expected: ${truncate(options.expect!.trim(), 100)}`));
 
         if (options.benchmark) {
-          const existing = await client.findBenchmark(options.benchmark);
-          if (existing) {
-            const merged = Array.from(new Set([...(existing.testCaseIds || []), testCase.id]));
-            const updated = await client.updateBenchmark(existing.id, { testCaseIds: merged });
-            console.log(chalk.gray(`  Added to benchmark ${existing.name} (${existing.id}) → v${updated.currentVersion}`));
-          } else {
-            const created = await client.createBenchmark({
-              name: options.benchmark,
-              description: 'Created from a trace',
-              testCaseIds: [testCase.id],
-            });
-            console.log(chalk.gray(`  Created benchmark ${created.name} (${created.id})`));
+          try {
+            const existing = await client.findBenchmark(options.benchmark);
+            if (existing) {
+              const merged = Array.from(new Set([...(existing.testCaseIds || []), testCase.id]));
+              const updated = await client.updateBenchmark(existing.id, { testCaseIds: merged });
+              console.log(chalk.gray(`  Added to benchmark ${existing.name} (${existing.id}) → v${updated.currentVersion}`));
+            } else {
+              const created = await client.createBenchmark({
+                name: options.benchmark,
+                description: 'Created from a trace',
+                testCaseIds: [testCase.id],
+              });
+              console.log(chalk.gray(`  Created benchmark ${created.name} (${created.id})`));
+            }
+          } catch (error: any) {
+            // The case IS stored — say so, so a retry adds it to the benchmark instead of creating a twin.
+            console.error(chalk.red(`\n  Error: test case ${testCase.id} was saved, but adding it to benchmark "${options.benchmark}" failed: ${error.message}`));
+            console.log(chalk.gray('  Add it from the benchmark page, or re-run without --benchmark to avoid a duplicate case.\n'));
+            process.exitCode = 1;
+            return;
           }
         }
         console.log(chalk.gray(`  Open: ${serverResult.baseUrl}/evaluations/test-cases/${encodeURIComponent(testCase.id)}\n`));
       } catch (error: any) {
         console.error(chalk.red(`\n  Error: ${error.message}\n`));
-        process.exit(1);
+        process.exitCode = 1;
       } finally {
         cleanup();
       }

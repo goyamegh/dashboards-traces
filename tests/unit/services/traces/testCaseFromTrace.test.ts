@@ -113,6 +113,30 @@ describe('extractTestCaseSeedFromTrace — attribute shapes', () => {
     expect(extractTestCaseSeedFromTrace([s]).prompt).toBe('Cancel my subscription');
   });
 
+  it('an `input.value` that is a JSON envelope but not a message list is NOT a prompt (never JSON-dumped into the test)', () => {
+    const retriever = span({
+      spanId: 'r', name: 'ChatCompletion',
+      attributes: { 'openinference.span.kind': 'LLM', 'input.mime_type': 'application/json', 'input.value': JSON.stringify({ query: 'refund', top_k: 5 }) },
+    });
+    expect(extractTestCaseSeedFromTrace([retriever]).prompt).toBe('');
+    const arr = span({ spanId: 'a', name: 'ChatCompletion', attributes: { 'openinference.span.kind': 'LLM', 'input.value': '[1,2,3]' } });
+    expect(extractTestCaseSeedFromTrace([arr]).prompt).toBe('');
+    // A prompt that merely starts with a bracket but is not JSON stays a prompt.
+    const bracket = span({ spanId: 'b', name: 'ChatCompletion', attributes: { 'openinference.span.kind': 'LLM', 'input.value': '[urgent] where is my order?' } });
+    expect(extractTestCaseSeedFromTrace([bracket]).prompt).toBe('[urgent] where is my order?');
+  });
+
+  it('several completion events on one span: the LAST one is the agent output (streamed chunks)', () => {
+    const s = span({
+      spanId: 'llm', name: 'chat', attributes: { 'gen_ai.request.model': 'm', 'gen_ai.input.messages': JSON.stringify([{ role: 'user', parts: [{ type: 'text', content: 'q' }] }]) },
+      events: [
+        { name: 'gen_ai.choice', time: iso(1), attributes: { content: 'Refunds' } },
+        { name: 'gen_ai.choice', time: iso(2), attributes: { content: 'Refunds take 5 business days.' } },
+      ],
+    });
+    expect(extractTestCaseSeedFromTrace([s]).agentOutput).toBe('Refunds take 5 business days.');
+  });
+
   it('OpenInference flattened `llm.input_messages.N.message.*` (incl. `contents.M.message_content.text`)', () => {
     const s = span({
       spanId: 'llm', name: 'ChatCompletion',
@@ -193,6 +217,13 @@ describe('extractTestCaseSeedFromTrace — precedence', () => {
   it('(b) without one, the LAST user turn of the FIRST inference span — not a later span', () => {
     const seed = extractTestCaseSeedFromTrace([agentSpan(), chat('chat-2', 1000, 'turn two'), chat('chat-1', 100, 'turn one')]);
     expect(seed).toMatchObject({ prompt: 'turn one', sourceSpanId: 'chat-1' });
+  });
+
+  it('two inference spans with the SAME start time still pick one deterministically (spanId tie-break)', () => {
+    const a = chat('chat-a', 100, 'from a');
+    const b = chat('chat-b', 100, 'from b');
+    expect(extractTestCaseSeedFromTrace([agentSpan(), b, a]).sourceSpanId).toBe('chat-a');
+    expect(extractTestCaseSeedFromTrace([agentSpan(), a, b]).sourceSpanId).toBe('chat-a');
   });
 
   it('is independent of the order spans arrive in', () => {

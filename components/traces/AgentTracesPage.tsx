@@ -54,7 +54,7 @@ import { Span } from '@/types';
 import { DEFAULT_CONFIG } from '@/lib/constants';
 import {
   fetchRecentTraces,
-  fetchTraceById,
+  fetchTraces as fetchTracesApi,
   groupSpansByTrace,
   calculateTimeRange,
   computeTraceSummary,
@@ -306,15 +306,25 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
   // Test cases already created from this trace ("Add as test case" / CLI
   // `test-case from-trace`): the reverse lookup on `sourceTraceId`.
   const [linkedTestCases, setLinkedTestCases] = useState<TestCase[] | null>(null);
+  // "No test case" and "could not look it up" must not look the same.
+  const [linkedLookupFailed, setLinkedLookupFailed] = useState(false);
+  const mergeLinked = useCallback((incoming: TestCase[]) => {
+    setLinkedTestCases(prev => {
+      const seen = new Set((prev ?? []).map(tc => tc.id));
+      return [...(prev ?? []), ...incoming.filter(tc => !seen.has(tc.id))];
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     setLinkedTestCases(null);
+    setLinkedLookupFailed(false);
     asyncTestCaseStorage.getBySourceTraceId(trace.traceId)
-      .then(list => { if (!cancelled) setLinkedTestCases(list); })
-      .catch(() => { if (!cancelled) setLinkedTestCases([]); });
+      // Merge (not replace): a case created while this lookup was in flight stays listed.
+      .then(list => { if (!cancelled) mergeLinked(list); })
+      .catch(() => { if (!cancelled) setLinkedLookupFailed(true); });
     return () => { cancelled = true; };
-  }, [trace.traceId]);
+  }, [trace.traceId, mergeLinked]);
 
   const spanTree = useMemo(() => processSpansIntoTree(trace.spans), [trace.spans]);
   const timeRange = useMemo(() => calculateTimeRange(trace.spans), [trace.spans]);
@@ -390,6 +400,14 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
                         </Link>
                       </React.Fragment>
                     ))}
+                  </span>
+                </>
+              )}
+              {linkedLookupFailed && (
+                <>
+                  <span className="text-muted-foreground text-xs">·</span>
+                  <span className="text-xs text-amber-600 dark:text-amber-400" data-testid="trace-linked-test-cases-unavailable" title="Could not check whether a test case exists for this trace">
+                    Test-case lookup unavailable
                   </span>
                 </>
               )}
@@ -520,7 +538,7 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
           traceId={trace.traceId}
           spans={trace.spans}
           serviceName={trace.serviceName}
-          onCreated={tc => setLinkedTestCases(prev => [...(prev ?? []), tc])}
+          onCreated={tc => mergeLinked([tc])}
         />
       </td>
     </tr>
@@ -765,7 +783,7 @@ export const AgentTracesPage: React.FC = () => {
 
     try {
       const result = pinnedTraceId
-        ? await fetchTraceById(pinnedTraceId)
+        ? await fetchTracesApi({ traceId: pinnedTraceId, size: 1000 })
         : await fetchRecentTraces({
             minutesAgo: minutesAgo,
             serviceName: selectedAgentServiceName,
@@ -793,9 +811,9 @@ export const AgentTracesPage: React.FC = () => {
         }
       }
 
-      // Update pagination state
-      setCursor(result.nextCursor || null);
-      setHasMore(result.hasMore || false);
+      // Update pagination state (an exact-id fetch has nothing more to load).
+      setCursor(pinnedTraceId ? null : result.nextCursor || null);
+      setHasMore(pinnedTraceId ? false : result.hasMore || false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch traces');
     } finally {
@@ -869,6 +887,10 @@ export const AgentTracesPage: React.FC = () => {
   const filteredTraces = useMemo(() => {
     let result = allTraces;
 
+    // A pinned trace (deep link) was fetched by exact id: the persisted
+    // list filters must not hide it and then report it as missing.
+    if (pinnedTraceId) return result;
+
     // Status filter
     if (filters.status === 'success') result = result.filter(t => !t.hasErrors);
     if (filters.status === 'error') result = result.filter(t => t.hasErrors);
@@ -936,7 +958,7 @@ export const AgentTracesPage: React.FC = () => {
     // ponytail: no client text filter — server query is authoritative.
 
     return result;
-  }, [allTraces, filters, debouncedSearch]);
+  }, [allTraces, filters, debouncedSearch, pinnedTraceId]);
 
   // Lazy loading with intersection observer (client-side + server-side pagination)
   useEffect(() => {

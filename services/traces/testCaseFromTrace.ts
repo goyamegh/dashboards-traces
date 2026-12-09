@@ -52,7 +52,7 @@ export interface TestCaseSeed {
 }
 
 const INFERENCE_OPERATIONS = new Set(['chat', 'text_completion', 'generate_content', 'completion']);
-const AGENT_NAME_RE = /invoke_agent|agent\.run|agent_run|\binteraction\b|^agent\b/i;
+const AGENT_NAME_RE = /invoke_agent|agent\.run|agent_run|claude_code\.interaction/i;
 const INFERENCE_NAME_RE = /\b(chat|llm|completion|generate|converse|api_request|llm_request)\b/i;
 
 /** Default name for a test case created from a trace. */
@@ -69,7 +69,8 @@ export function extractTestCaseSeedFromTrace(spans: Span[], serviceName?: string
   if (valid.length === 0) {
     return { prompt: '', agentOutput: '', reason: NO_USER_INPUT_REASON };
   }
-  const sorted = [...valid].sort((a, b) => toMs(a.startTime) - toMs(b.startTime));
+  // Deterministic for equal or missing timestamps too (spanId as the tie-breaker).
+  const sorted = [...valid].sort((a, b) => (toMs(a.startTime) - toMs(b.startTime)) || a.spanId.localeCompare(b.spanId));
   const legacy = legacyMessagesBySpan(sorted, serviceName);
 
   const agentSpan = findAgentSpan(sorted);
@@ -180,13 +181,16 @@ function assistantTextFromSpan(span: Span, legacyAssistant?: string[]): string {
   const attrs = span.attributes || {};
   const fromMessages = assistantTextFromMessages(attrs['gen_ai.output.messages']);
   if (fromMessages) return fromMessages;
+  // Several completion events on one span (streamed chunks, multi-turn): the LAST one is the final answer.
+  let lastEventText = '';
   for (const ev of span.events || []) {
     if (ev.name === 'gen_ai.content.completion' || ev.name === 'gen_ai.choice' || ev.name === 'gen_ai.assistant.message') {
       const raw = ev.attributes?.['gen_ai.completion'] ?? ev.attributes?.['content'] ?? ev.attributes?.['body'] ?? ev.attributes?.['message'];
       const text = assistantTextFromMessages(raw) || plainText(raw);
-      if (text) return text;
+      if (text) lastEventText = text;
     }
   }
+  if (lastEventText) return lastEventText;
   const flattened = assistantTextFromFlattenedMessages(attrs);
   if (flattened) return flattened;
   for (const key of ['gen_ai.agent.output', 'agent.output', 'output.value', 'gen_ai.completion']) {
@@ -256,13 +260,26 @@ function assistantTextFromMessages(raw: unknown): string {
   return last;
 }
 
-/** A message list → user text; a non-list value → the value as plain text. */
+/**
+ * A message list → user text; plain text → the text itself. A JSON object or
+ * array that is NOT a message list (a request envelope, a retriever payload)
+ * is not a prompt and yields nothing — never JSON-dumped into the test.
+ */
 function userTextFromMessagesOrText(raw: unknown): string[] {
   if (raw === undefined || raw === null || raw === '') return [];
   const list = asMessageList(raw);
   if (list) return userTextFromMessages(list);
+  if (typeof raw === 'object') return [];
+  if (typeof raw === 'string' && isJsonContainer(raw)) return [];
   const text = plainText(raw);
   return text ? [text] : [];
+}
+
+/** True for a string that parses as a JSON object/array. */
+function isJsonContainer(s: string): boolean {
+  const t = s.trim();
+  if (!(t.startsWith('{') || t.startsWith('['))) return false;
+  try { const v = JSON.parse(t); return v !== null && typeof v === 'object'; } catch { return false; }
 }
 
 /** OpenInference flattened `llm.input_messages.N.message.role` / `.content` / `.contents.M.message_content.text`. */

@@ -271,30 +271,34 @@ type SoftExpect = (val?: unknown, msg?: string) => Chai.Assertion;
  * exactly what chai throws. This is what the `test-case from-trace --emit`
  * stub relies on to be a visible, deliberate failure until it is edited.
  */
-const FAIL_WRAPPED = '__agentHealthRecordsFail';
-if (!(chai.expect as any)[FAIL_WRAPPED]) {
-  // Two compiled copies of this module can wrap the same chai (#621); only the
-  // first installs the recorder, so a failure is never recorded twice.
+{
+  // Installed per module copy, exactly like the `assert` plugin above: when two
+  // compiled copies of this module wrap the same chai (#621) the wrappers chain
+  // — the inner one throws, the outer one records into ITS session and
+  // rethrows — and only the copy whose session is active records anything, so
+  // a failure is never recorded twice and never into the wrong copy's state.
   const chaiFail = (chai.expect as any).fail as (...args: unknown[]) => never;
   (expect as any).fail = function fail(...args: unknown[]): never {
-    const message = (args.length < 2 ? args[0] : args[2]) as string | undefined;
-    const description = typeof message === 'string' && message ? message : 'expect.fail()';
     try {
       chaiFail.apply(chai.expect, args);
     } catch (err: any) {
-      recordVerdict({
-        description: shortDescription(description),
-        pass: false,
-        method: 'code-assertion',
-        ...(args.length >= 2 ? { actual: safeClone(args[0]), expected: safeClone(args[1]) } : {}),
-        errorMessage: err?.message || String(err),
-      });
+      // Recording is best-effort: nothing here may replace chai's own error.
+      try {
+        const message = (args.length < 2 ? args[0] : args[2]) as string | undefined;
+        const description = typeof message === 'string' && message ? message : 'expect.fail()';
+        recordVerdict({
+          description: shortDescription(description),
+          pass: false,
+          method: 'code-assertion',
+          ...(args.length >= 2 ? { actual: safeClone(args[0]), expected: safeClone(args[1]) } : {}),
+          errorMessage: err?.message || String(err),
+        });
+      } catch { /* keep chai's error */ }
       throw err;
     }
     // chai's fail always throws; keep the `never` contract if it ever doesn't.
-    throw new Error(description);
+    throw new Error('expect.fail()');
   };
-  (chai.expect as any)[FAIL_WRAPPED] = true;
 }
 
 /**

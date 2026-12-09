@@ -128,7 +128,7 @@ describe('CreateTestCaseFromTraceDialog', () => {
     const bump = requests.find(r => r.method === 'PUT' && r.url.includes('/benchmarks/bench-1'))!;
     expect(bump.body.testCaseIds).toEqual(['tc-old', 'tc-new']);
     expect(screen.getByTestId('from-trace-created').textContent).toContain('now v2');
-    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'tc-new' }), expect.objectContaining({ currentVersion: 2 }));
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'tc-new' }));
   });
 
   it('an edited prompt is stored as typed and drops the span pointer', async () => {
@@ -142,6 +142,27 @@ describe('CreateTestCaseFromTraceDialog', () => {
     expect(create.body.sourceTraceId).toBe(TRACE);
     expect(create.body.sourceSpanId).toBeUndefined();
     expect(requests.some(r => r.method === 'PUT')).toBe(false);
+  });
+
+  it('when the benchmark step fails AFTER the case is saved, the saved case stays and save cannot run again (no twin)', async () => {
+    const { onCreated } = open();
+    await waitFor(() => expect(screen.getByText(/Help-center QA/)).toBeTruthy());
+    fireEvent.change(screen.getByTestId('from-trace-expected'), { target: { value: 'ok' } });
+    fireEvent.change(screen.getByTestId('from-trace-benchmark'), { target: { value: 'bench-1' } });
+    const original = (global as any).fetch;
+    (global as any).fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/benchmarks/bench-1') && init?.method === 'PUT') {
+        return { ok: false, status: 500, json: async () => ({ error: 'storage down' }), text: async () => 'storage down' };
+      }
+      return original(url, init);
+    });
+    fireEvent.click(screen.getByTestId('from-trace-save'));
+    await waitFor(() => expect(screen.getByTestId('from-trace-error')).toBeTruthy());
+    expect(screen.getByTestId('from-trace-created')).toBeTruthy();
+    expect(screen.getByTestId('from-trace-error').textContent).toMatch(/Test case saved, but/);
+    expect(screen.queryByTestId('from-trace-save')).toBeNull();
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    expect(requests.filter(r => r.method === 'POST' && r.url.endsWith('/api/storage/test-cases'))).toHaveLength(1);
   });
 
   it('a new benchmark requires a name and is created with the case as v1', async () => {

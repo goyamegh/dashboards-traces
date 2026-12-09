@@ -509,9 +509,6 @@ export class ApiClient {
   }
 
   /**
-   * Bulk create test cases
-   */
-  /**
    * Create ONE test case (`POST /api/storage/test-cases`). Returns the stored
    * document with its server-generated id.
    */
@@ -530,6 +527,9 @@ export class ApiClient {
     return res.json();
   }
 
+  /**
+   * Bulk create test cases
+   */
   async bulkCreateTestCases(testCases: object[]): Promise<BulkCreateTestCasesResponse> {
     const res = await fetch(`${this.baseUrl}/api/storage/test-cases/bulk`, {
       method: 'POST',

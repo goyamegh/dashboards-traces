@@ -49,8 +49,8 @@ export interface CreateTestCaseFromTraceDialogProps {
   traceId: string;
   spans: Span[];
   serviceName?: string;
-  /** Called with the stored test case (and the benchmark it was added to, if any). */
-  onCreated?: (testCase: TestCase, benchmark?: Benchmark) => void;
+  /** Called as soon as the test case is stored (before any benchmark step). */
+  onCreated?: (testCase: TestCase) => void;
 }
 
 export const CreateTestCaseFromTraceDialog: React.FC<CreateTestCaseFromTraceDialogProps> = ({
@@ -115,28 +115,36 @@ export const CreateTestCaseFromTraceDialog: React.FC<CreateTestCaseFromTraceDial
         ...(seed.sourceSpanId && prompt.trim() === seed.prompt.trim() ? { sourceSpanId: seed.sourceSpanId } : {}),
       });
 
-      let benchmark: Benchmark | undefined;
-      if (benchmarkChoice === NEW_BENCHMARK) {
-        benchmark = await asyncBenchmarkStorage.create({
-          name: newBenchmarkName.trim(),
-          description: 'Created from a trace',
-          currentVersion: 1,
-          versions: [{ version: 1, createdAt: new Date().toISOString(), testCaseIds: [testCase.id] }],
-          testCaseIds: [testCase.id],
-          runs: [],
-        });
-      } else if (benchmarkChoice !== NO_BENCHMARK) {
-        const existing = benchmarks.find(b => b.id === benchmarkChoice);
-        if (existing) {
-          const ids = Array.from(new Set([...(existing.testCaseIds || []), testCase.id]));
-          const updated = await asyncBenchmarkStorage.updateTestCases(existing.id, ids);
-          if (!updated) throw new Error(`Test case saved, but adding it to "${existing.name}" failed`);
-          benchmark = updated;
-        }
-      }
+      // The case is stored from here on: whatever happens to the benchmark
+      // step, the dialog shows the saved case (a retry must never create a twin).
+      setCreated({ testCase });
+      onCreated?.(testCase);
 
-      setCreated({ testCase, benchmark });
-      onCreated?.(testCase, benchmark);
+      let benchmark: Benchmark | undefined;
+      try {
+        if (benchmarkChoice === NEW_BENCHMARK) {
+          benchmark = await asyncBenchmarkStorage.create({
+            name: newBenchmarkName.trim(),
+            description: 'Created from a trace',
+            currentVersion: 1,
+            versions: [{ version: 1, createdAt: new Date().toISOString(), testCaseIds: [testCase.id] }],
+            testCaseIds: [testCase.id],
+            runs: [],
+          });
+        } else if (benchmarkChoice !== NO_BENCHMARK) {
+          const existing = benchmarks.find(b => b.id === benchmarkChoice);
+          if (existing) {
+            const ids = Array.from(new Set([...(existing.testCaseIds || []), testCase.id]));
+            const updated = await asyncBenchmarkStorage.updateTestCases(existing.id, ids);
+            if (!updated) throw new Error(`adding it to "${existing.name}" failed`);
+            benchmark = updated;
+          }
+        }
+      } catch (e) {
+        setError(`Test case saved, but ${e instanceof Error ? e.message : 'adding it to the benchmark failed'}. Add it from the benchmark page.`);
+        return;
+      }
+      if (benchmark) setCreated({ testCase, benchmark });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save the test case');
     } finally {
@@ -180,6 +188,9 @@ export const CreateTestCaseFromTraceDialog: React.FC<CreateTestCaseFromTraceDial
               )}
               .
             </p>
+            {error && (
+              <p className="text-xs text-red-500" role="alert" data-testid="from-trace-error">{error}</p>
+            )}
             <DialogFooter>
               <Button size="sm" onClick={() => onOpenChange(false)} data-testid="from-trace-done">Done</Button>
             </DialogFooter>

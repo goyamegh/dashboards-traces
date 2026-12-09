@@ -26,20 +26,24 @@ export interface EvalStubInput {
   prompt: string;
   /** The agent's output in the trace, quoted in a comment for reference. */
   agentOutput?: string;
-  /** `'ts'` → ESM `import`; `'js'` → CommonJS `require`. */
-  language: 'ts' | 'js';
+  /** `'esm'` → `import` (.ts/.mts/.mjs); `'cjs'` → `require` (.js/.cjs). */
+  language: 'esm' | 'cjs';
 }
 
 export const STUB_TODO_MESSAGE = 'TODO: state what a correct answer looks like';
 
-/** Pick the module style from the output file's extension. */
-export function stubLanguageForFile(file: string): 'ts' | 'js' {
-  return /\.(ts|mts)$/i.test(file) ? 'ts' : 'js';
+/** Longest agent output quoted into the stub's reference comment. */
+const OUTPUT_COMMENT_MAX_LINES = 20;
+const OUTPUT_COMMENT_MAX_CHARS = 1200;
+
+/** Pick the module style from the output file's extension (`.mjs`/`.mts`/`.ts` → `import`). */
+export function stubLanguageForFile(file: string): 'esm' | 'cjs' {
+  return /\.(ts|mts|mjs)$/i.test(file) ? 'esm' : 'cjs';
 }
 
 /** Build the file text of the stub. Pure. */
 export function generateEvalStub(input: EvalStubInput): string {
-  const importLine = input.language === 'ts'
+  const importLine = input.language === 'esm'
     ? "import { test } from '@opensearch-project/agent-health';"
     : "const { test } = require('@opensearch-project/agent-health');";
 
@@ -72,8 +76,10 @@ ${promptNote}  prompt: ${promptLiteral},
 }
 
 function commentBlock(text: string): string {
-  const lines = text.split(/\r?\n/).slice(0, 20);
-  const truncated = text.split(/\r?\n/).length > 20;
+  // Bounded: the output is reference material, not something to carry whole.
+  const capped = text.length > OUTPUT_COMMENT_MAX_CHARS ? `${text.slice(0, OUTPUT_COMMENT_MAX_CHARS)}…` : text;
+  const all = capped.split(/\r?\n/);
+  const lines = all.slice(0, OUTPUT_COMMENT_MAX_LINES);
   const body = lines.map(l => `//   ${l.replace(/\*\//g, '* /')}`).join('\n');
-  return truncated ? `${body}\n//   …` : body;
+  return all.length > OUTPUT_COMMENT_MAX_LINES ? `${body}\n//   …` : body;
 }
