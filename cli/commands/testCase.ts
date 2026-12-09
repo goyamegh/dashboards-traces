@@ -141,7 +141,9 @@ export function createTestCaseCommand(): Command {
           initialPrompt: seed.prompt,
           context: [],
           expectedOutcomes: [options.expect!.trim()],
+          // Same promotion shape the UI client writes (`tags` is what readers derive `isPromoted` from).
           isPromoted: true,
+          tags: ['promoted'],
           sourceTraceId: traceId,
           ...(seed.sourceSpanId ? { sourceSpanId: seed.sourceSpanId } : {}),
         });

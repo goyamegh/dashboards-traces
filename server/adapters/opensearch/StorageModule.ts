@@ -304,7 +304,9 @@ class OpenSearchTestCaseOperations implements ITestCaseOperations {
    * Latest version of every test case whose `sourceTraceId` equals `traceId`.
    * `sourceTraceId` is mapped `keyword` (indexMappings.ts); the `.keyword`
    * sub-field clause covers an index that was dynamically mapped before the
-   * mapping update ran, where the field is `text` + `keyword`.
+   * mapping update ran, where the field is `text` + `keyword`. On such an
+   * index the `text` clause can also match ONE TOKEN of a hyphenated id, so
+   * the hits are re-checked for exact equality in code.
    */
   private async getBySourceTraceId(traceId: string): Promise<{ items: TestCase[]; total: number }> {
     let result;
@@ -330,6 +332,7 @@ class OpenSearchTestCaseOperations implements ITestCaseOperations {
     }
     const byId = new Map<string, TestCase>();
     for (const doc of hitsToSources<TestCase & { version?: number }>(result.body.hits?.hits || [])) {
+      if (doc.sourceTraceId !== traceId) continue;
       const existing = byId.get(doc.id);
       const docVer = doc.version ?? doc.currentVersion ?? 0;
       const existVer = existing ? ((existing as any).version ?? existing.currentVersion ?? 0) : -1;

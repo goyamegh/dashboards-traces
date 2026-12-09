@@ -181,7 +181,7 @@ export const CreateTestCaseFromTraceDialog: React.FC<CreateTestCaseFromTraceDial
               .
             </p>
             <DialogFooter>
-              <Button size="sm" onClick={() => onOpenChange(false)}>Close</Button>
+              <Button size="sm" onClick={() => onOpenChange(false)} data-testid="from-trace-done">Done</Button>
             </DialogFooter>
           </div>
         ) : (
