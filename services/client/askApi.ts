@@ -17,6 +17,8 @@ export interface AskPageContext {
   route: string;
   params?: Record<string, string | string[] | undefined>;
   title?: string;
+  /** `test-from-trace` = the short interview that turns `params.traceId` into a test-case draft. */
+  intent?: 'test-from-trace';
 }
 
 export interface AskRequestBody {

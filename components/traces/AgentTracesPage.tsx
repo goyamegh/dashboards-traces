@@ -71,6 +71,8 @@ import TraceFullScreenView from './TraceFullScreenView';
 import MetricsOverview, { FilterAction } from './MetricsOverview';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import CreateTestCaseFromTraceDialog from './CreateTestCaseFromTraceDialog';
+import TestChatSheet from '@/components/testChat/TestChatSheet';
+import type { TestCaseDraft } from '@/services/testAuthoring/draft';
 import { asyncTestCaseStorage } from '@/services/storage/asyncTestCaseStorage';
 import type { TestCase } from '@/types';
 
@@ -302,7 +304,10 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
   const [selectedSpan, setSelectedSpan] = useState<Span | null>(null);
   const [expandedSpans, setExpandedSpans] = useState<Set<string>>(new Set());
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  // "Add as test case" opens the chat; the form is its "Edit details" / "Form" fallback.
+  const [testChatOpen, setTestChatOpen] = useState(false);
   const [addTestCaseOpen, setAddTestCaseOpen] = useState(false);
+  const [formDraft, setFormDraft] = useState<TestCaseDraft | undefined>(undefined);
   // Test cases already created from this trace ("Add as test case" / CLI
   // `test-case from-trace`): the reverse lookup on `sourceTraceId`.
   const [linkedTestCases, setLinkedTestCases] = useState<TestCase[] | null>(null);
@@ -417,8 +422,8 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
                 variant="outline"
                 size="sm"
                 className="h-6 px-2 text-[11px]"
-                onClick={() => setAddTestCaseOpen(true)}
-                title="Create a test case from this trace's prompt"
+                onClick={() => setTestChatOpen(true)}
+                title="Write a test case from this trace in a short chat"
                 data-testid="add-as-test-case"
               >
                 <FlaskConical size={11} className="mr-1" />
@@ -532,6 +537,17 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
           spanCount={trace.spanCount}
         />
 
+        {testChatOpen && (
+          <TestChatSheet
+            traceId={trace.traceId}
+            spans={trace.spans}
+            serviceName={trace.serviceName}
+            onClose={() => setTestChatOpen(false)}
+            onEditDetails={draft => { setFormDraft(draft); setTestChatOpen(false); setAddTestCaseOpen(true); }}
+            onCreated={tc => mergeLinked([tc])}
+          />
+        )}
+
         <CreateTestCaseFromTraceDialog
           open={addTestCaseOpen}
           onOpenChange={setAddTestCaseOpen}
@@ -539,6 +555,7 @@ const ExpandedTraceRow: React.FC<ExpandedTraceRowProps> = ({ trace, onClose }) =
           spans={trace.spans}
           serviceName={trace.serviceName}
           onCreated={tc => mergeLinked([tc])}
+          initialDraft={formDraft}
         />
       </td>
     </tr>

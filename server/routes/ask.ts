@@ -27,6 +27,7 @@ import {
   streamAsk, prepareAsk, getAskSessionStore, resolveAskSettings, askInFlight, AskBusyError, ASK_AGENT,
   type AskRequest,
 } from '@/server/services/ask/askService';
+import { ASK_INTENTS, resolveAskRefs } from '@/server/services/ask/askContext';
 
 const router = Router();
 
@@ -98,6 +99,11 @@ function validatePage(body: any): string | null {
     }
   }
   if (body.sessionId !== undefined && typeof body.sessionId !== 'string') return 'sessionId must be a string';
+  const intent = body.pageContext.intent;
+  if (intent !== undefined) {
+    if (!ASK_INTENTS.includes(intent)) return `unknown pageContext.intent (allowed: ${ASK_INTENTS.join(', ')})`;
+    if (!resolveAskRefs(body.pageContext).traceId) return 'a test-from-trace thread needs a traceId (pageContext.params.traceId or ?traceId= in the route)';
+  }
   return null;
 }
 

@@ -31,13 +31,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
-import { asyncTestCaseStorage } from '@/services/storage/asyncTestCaseStorage';
 import { asyncBenchmarkStorage } from '@/services/storage/asyncBenchmarkStorage';
 import {
   defaultTestCaseNameForTrace,
   extractTestCaseSeedFromTrace,
-  SOURCE_TRACE_LABEL,
 } from '@/services/traces/testCaseFromTrace';
+import type { TestCaseDraft } from '@/services/testAuthoring/draft';
+import { saveDraft } from '@/services/testAuthoring/saveDraft';
 import type { Benchmark, Span, TestCase } from '@/types';
 
 const NEW_BENCHMARK = '__new__';
@@ -51,6 +51,12 @@ export interface CreateTestCaseFromTraceDialogProps {
   serviceName?: string;
   /** Called as soon as the test case is stored (before any benchmark step). */
   onCreated?: (testCase: TestCase) => void;
+  /**
+   * A draft from the chat ("Edit details"): the form opens with its name,
+   * prompt, expected outcomes (one per line) and benchmark filled in, and
+   * keeps its checks when saving.
+   */
+  initialDraft?: TestCaseDraft;
 }
 
 export const CreateTestCaseFromTraceDialog: React.FC<CreateTestCaseFromTraceDialogProps> = ({
@@ -60,6 +66,7 @@ export const CreateTestCaseFromTraceDialog: React.FC<CreateTestCaseFromTraceDial
   spans,
   serviceName,
   onCreated,
+  initialDraft,
 }) => {
   const seed = useMemo(() => extractTestCaseSeedFromTrace(spans, serviceName), [spans, serviceName]);
 
@@ -76,18 +83,18 @@ export const CreateTestCaseFromTraceDialog: React.FC<CreateTestCaseFromTraceDial
   // Reset the form every time the dialog opens for a trace.
   useEffect(() => {
     if (!open) return;
-    setName(defaultTestCaseNameForTrace(traceId));
-    setPrompt(seed.prompt);
-    setExpected('');
-    setBenchmarkChoice(NO_BENCHMARK);
-    setNewBenchmarkName('');
+    setName(initialDraft?.name || defaultTestCaseNameForTrace(traceId));
+    setPrompt(initialDraft?.prompt || seed.prompt);
+    setExpected(initialDraft ? initialDraft.expectedOutcomes.join('\n') : '');
+    setBenchmarkChoice(initialDraft?.benchmark ? (initialDraft.benchmark.isNew || !initialDraft.benchmark.id ? NEW_BENCHMARK : initialDraft.benchmark.id) : NO_BENCHMARK);
+    setNewBenchmarkName(initialDraft?.benchmark?.isNew ? initialDraft.benchmark.name : '');
     setError(null);
     setCreated(null);
     setSaving(false);
     asyncBenchmarkStorage.getAll({ includeSample: false })
       .then(list => setBenchmarks(list.filter(b => !b.id.startsWith('demo-'))))
       .catch(() => setBenchmarks([]));
-  }, [open, traceId, seed.prompt]);
+  }, [open, traceId, seed.prompt, initialDraft]);
 
   const needsNewName = benchmarkChoice === NEW_BENCHMARK;
   const canSave =
@@ -103,48 +110,30 @@ export const CreateTestCaseFromTraceDialog: React.FC<CreateTestCaseFromTraceDial
     setSaving(true);
     setError(null);
     try {
-      const testCase = await asyncTestCaseStorage.create({
+      const samePrompt = prompt.trim() === seed.prompt.trim();
+      const existing = benchmarks.find(b => b.id === benchmarkChoice);
+      const result = await saveDraft({
         name: name.trim(),
-        description: `Created from trace ${traceId}`,
-        labels: [SOURCE_TRACE_LABEL],
-        initialPrompt: prompt.trim(),
-        context: [],
-        expectedOutcomes: [expected.trim()],
-        isPromoted: true,
+        prompt: prompt.trim(),
+        // From the chat: one outcome per line. Typed here: the text as written.
+        expectedOutcomes: initialDraft ? expected.split('\n').map(l => l.trim()).filter(Boolean) : [expected.trim()],
+        checks: initialDraft?.checks ?? [],
+        benchmark: benchmarkChoice === NEW_BENCHMARK
+          ? { name: newBenchmarkName.trim(), isNew: true }
+          : existing ? { id: existing.id, name: existing.name } : null,
         sourceTraceId: traceId,
-        ...(seed.sourceSpanId && prompt.trim() === seed.prompt.trim() ? { sourceSpanId: seed.sourceSpanId } : {}),
+        ...(seed.sourceSpanId && samePrompt ? { sourceSpanId: seed.sourceSpanId } : {}),
+      }, testCase => {
+        // The case is stored from here on: whatever happens to the benchmark
+        // step, the dialog shows the saved case (a retry must never create a twin).
+        setCreated({ testCase });
+        onCreated?.(testCase);
       });
-
-      // The case is stored from here on: whatever happens to the benchmark
-      // step, the dialog shows the saved case (a retry must never create a twin).
-      setCreated({ testCase });
-      onCreated?.(testCase);
-
-      let benchmark: Benchmark | undefined;
-      try {
-        if (benchmarkChoice === NEW_BENCHMARK) {
-          benchmark = await asyncBenchmarkStorage.create({
-            name: newBenchmarkName.trim(),
-            description: 'Created from a trace',
-            currentVersion: 1,
-            versions: [{ version: 1, createdAt: new Date().toISOString(), testCaseIds: [testCase.id] }],
-            testCaseIds: [testCase.id],
-            runs: [],
-          });
-        } else if (benchmarkChoice !== NO_BENCHMARK) {
-          const existing = benchmarks.find(b => b.id === benchmarkChoice);
-          if (existing) {
-            const ids = Array.from(new Set([...(existing.testCaseIds || []), testCase.id]));
-            const updated = await asyncBenchmarkStorage.updateTestCases(existing.id, ids);
-            if (!updated) throw new Error(`adding it to "${existing.name}" failed`);
-            benchmark = updated;
-          }
-        }
-      } catch (e) {
-        setError(`Test case saved, but ${e instanceof Error ? e.message : 'adding it to the benchmark failed'}. Add it from the benchmark page.`);
+      if (result.benchmarkError) {
+        setError(`Test case saved, but ${result.benchmarkError}. Add it from the benchmark page.`);
         return;
       }
-      if (benchmark) setCreated({ testCase, benchmark });
+      if (result.benchmark) setCreated({ testCase: result.testCase, benchmark: result.benchmark });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save the test case');
     } finally {

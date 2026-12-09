@@ -38,6 +38,8 @@ import {
 } from './askContext';
 import { PiAskSessionStore, readSession, type AskTurn, type PiSessionManagerLike } from './askSessionStore';
 import { withRefreshingBedrockCredentials } from './askModelRuntime';
+import { buildTestChatSnapshot } from './testChatContext';
+import { INTERVIEW_SPEC } from '@/services/testAuthoring/interview';
 
 // ============================================================================
 // The ONLY tools the assistant has. Pinned by a unit test.
@@ -415,7 +417,7 @@ interface LiveSession {
   model: string;
   page: AskPageContext;
   /** Snapshot built for the first turn (consumed by the first prompt). */
-  snapshot?: { markdown: string; refs: AskRefs; loaded: string[] };
+  snapshot?: { markdown: string; refs: AskRefs; loaded: string[]; /** Test-authoring threads: builds the first prompt from the person's reply. */ kickoff?: (reply: string) => string };
   /** Whether any turn has been prompted in this process. */
   turns: number;
   lastUsed: number;
@@ -459,13 +461,18 @@ let answering = 0;
 export function askInFlight(): number { return answering; }
 export async function getAskSessionStore(): Promise<PiAskSessionStore> { return getStore(); }
 
-async function createPiSession(rt: Runtime, sm: PiSessionManagerLike): Promise<{ session: LiveSession['session']; toolBudget: ToolBudget }> {
+/** The system prompt of a thread: the interview spec for a test-authoring thread, the page assistant otherwise. */
+export function systemPromptFor(page: Pick<AskPageContext, 'intent'> | undefined): string {
+  return page?.intent === 'test-from-trace' ? INTERVIEW_SPEC : buildAskSystemPrompt();
+}
+
+async function createPiSession(rt: Runtime, sm: PiSessionManagerLike, page?: AskPageContext): Promise<{ session: LiveSession['session']; toolBudget: ToolBudget }> {
   const { createAgentSession, DefaultResourceLoader, getAgentDir } = rt.sdk;
   const toolBudget = createToolBudget();
   const resourceLoader = new DefaultResourceLoader({
     cwd: process.cwd(),
     agentDir: getAgentDir(),
-    systemPromptOverride: () => buildAskSystemPrompt(),
+    systemPromptOverride: () => systemPromptFor(page),
     appendSystemPromptOverride: () => [],
     extensionFactories: [createAskToolsExtension(serverUrl(), resolveAskSettings().toolTimeoutMs, toolBudget)],
     // Headless + isolated: no user extensions/skills/themes/context files.
@@ -483,6 +490,13 @@ async function createPiSession(rt: Runtime, sm: PiSessionManagerLike): Promise<{
   return { session: session as LiveSession['session'], toolBudget };
 }
 
+/** A thread's first-turn context: the trace brief for a test-authoring thread, the page snapshot otherwise. */
+function buildSnapshotFor(page: AskPageContext): Promise<LiveSession['snapshot'] & {}> {
+  const refs = resolveAskRefs(page);
+  if (page.intent === 'test-from-trace') return buildTestChatSnapshot(getStorageModule(), refs, serverUrl(), resolveAskSettings().toolTimeoutMs);
+  return buildAskSnapshot(getStorageModule(), refs);
+}
+
 /**
  * Build the page snapshot and create the pi session BEFORE the question
  * arrives. Returns the session id the client must send with `streamAsk`.
@@ -492,11 +506,11 @@ export async function prepareAsk(input: { pageContext: AskPageContext; selection
   const [rt, store, snapshot] = await Promise.all([
     getRuntime(),
     getStore(),
-    buildAskSnapshot(getStorageModule(), resolveAskRefs(input.pageContext)),
+    buildSnapshotFor(input.pageContext),
   ]);
   const selections = (input.selections ?? []).filter((s) => s && typeof s.text === 'string' && s.text.trim());
   const sm = store.create({ page: input.pageContext, selections, firstQuestion: '' });
-  const { session, toolBudget } = await createPiSession(rt, sm);
+  const { session, toolBudget } = await createPiSession(rt, sm, input.pageContext);
   const id = sm.getSessionId();
   live.set(id, { id, session, sm, model: `${rt.model.provider}/${rt.model.id}`, page: input.pageContext, snapshot, turns: 0, lastUsed: Date.now(), heldBy: null, toolBudget });
   evictUnusedLiveSessions();
@@ -518,7 +532,7 @@ async function resumeSession(id: string, rt: Runtime): Promise<LiveSession | nul
     const sm = store.open(id);
     if (!sm) return null;
     const detail = readSession(sm);
-    const { session, toolBudget } = await createPiSession(rt, sm);
+    const { session, toolBudget } = await createPiSession(rt, sm, detail?.page);
     const ls: LiveSession = { id, session, sm, model: `${rt.model.provider}/${rt.model.id}`, page: detail?.page ?? { route: '/' }, turns: detail?.turns.length ?? 1, lastUsed: Date.now(), heldBy: null, toolBudget };
     live.set(id, ls);
     debug('Ask', 'resumed pi session from file', sm.getSessionFile());
@@ -625,14 +639,16 @@ export function streamAsk(req: AskRequest, cb: AskCallbacks): AskHandle {
       ls.heldBy = token;
       ls.lastUsed = Date.now();
       if (signal.aborted) return; // the client left while we were resuming; nothing was started
-      if (ls.turns === 0) ls.sm.appendSessionInfo(req.question.slice(0, 120));
+      // A test-authoring thread keeps the role it was created with, whatever the request says.
+      const interview = ls.page.intent === 'test-from-trace';
+      if (ls.turns === 0) ls.sm.appendSessionInfo(interview ? `New test from trace ${resolveAskRefs(ls.page).traceId ?? ''}`.trim() : req.question.slice(0, 120));
 
       // First turn: the prepared snapshot. Follow-ups: pi already has the
       // snapshot in context; only send a fresh one if the page changed.
       const sameRoute = ls.page.route === req.pageContext.route;
       let snapshot = ls.snapshot;
-      if (!snapshot && (ls.turns === 0 || !sameRoute)) {
-        snapshot = await buildAskSnapshot(getStorageModule(), resolveAskRefs(req.pageContext));
+      if (!snapshot && (ls.turns === 0 || (!sameRoute && !interview))) {
+        snapshot = await buildSnapshotFor(interview ? ls.page : req.pageContext);
       }
       ls.snapshot = undefined;
       const refs = snapshot?.refs ?? resolveAskRefs(req.pageContext);
@@ -645,14 +661,18 @@ export function streamAsk(req: AskRequest, cb: AskCallbacks): AskHandle {
         refs, loaded: snapshot?.loaded ?? [], prepared,
       });
 
-      const userPrompt = buildAskUserPrompt({
-        question: req.question,
-        selections,
-        page: req.pageContext,
-        refs,
-        snapshotMarkdown: snapshot?.markdown ?? '',
-        isFollowUp: ls.turns > 0,
-      });
+      // Interview threads: the first prompt is the brief + the opening + the
+      // person's reply; every later prompt is just their reply.
+      const userPrompt = interview
+        ? (snapshot?.kickoff ? snapshot.kickoff(req.question) : req.question.trim())
+        : buildAskUserPrompt({
+            question: req.question,
+            selections,
+            page: req.pageContext,
+            refs,
+            snapshotMarkdown: snapshot?.markdown ?? '',
+            isFollowUp: ls.turns > 0,
+          });
       debug('Ask', 'session', ls.id, 'turn', ls.turns + 1, 'prompt chars', userPrompt.length, 'prepared', prepared);
 
       let streamed = '';

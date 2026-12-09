@@ -85,6 +85,8 @@ export interface StorageTestCase {
   definition?: TestCaseDefinitionCapture;
   /** describe() chain, outermost first (see TestCase.describePath). */
   describePath?: string[];
+  /** Structured expectations (see TestCaseExpected). */
+  expected?: { ids?: string[] };
   /** Trace this test case was created from (see TestCase.sourceTraceId). */
   sourceTraceId?: string;
   sourceSpanId?: string;

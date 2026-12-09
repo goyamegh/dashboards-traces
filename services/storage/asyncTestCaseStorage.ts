@@ -49,6 +49,8 @@ export interface CreateTestCaseInput {
   /** Provenance when the case is created from a trace ("Add as test case"). */
   sourceTraceId?: string;
   sourceSpanId?: string;
+  /** Structured expectations (`ids` = the gold id set deterministic retrieval evaluators read). */
+  expected?: TestCase['expected'];
 }
 
 // Input type for updating a test case
@@ -132,6 +134,7 @@ function toTestCase(stored: StorageTestCase): TestCase {
     tools: stored.tools as AgentToolDefinition[] | undefined,
     expectedPPL: stored.expectedPPL,
     expectedOutcomes: stored.expectedOutcomes,
+    ...(stored.expected ? { expected: stored.expected } : {}),
     expectedTrajectory: (stored.expectedTrajectory || []) as TestCase['expectedTrajectory'],
   };
 }
@@ -177,6 +180,7 @@ function toStorageFormat(testCase: CreateTestCaseInput | UpdateTestCaseInput): P
     ...((testCase as CreateTestCaseInput).sourceTraceId
       ? { sourceTraceId: (testCase as CreateTestCaseInput).sourceTraceId, sourceSpanId: (testCase as CreateTestCaseInput).sourceSpanId }
       : {}),
+    ...((testCase as CreateTestCaseInput).expected ? { expected: (testCase as CreateTestCaseInput).expected } : {}),
   };
 }
 
