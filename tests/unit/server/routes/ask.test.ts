@@ -136,6 +136,18 @@ describe('ask routes — guards', () => {
     expect((await request(app).post('/api/ask').send({ question: 'q', pageContext: { route: '/' }, selections: new Array(21).fill({ text: 'x' }) })).body.error).toMatch(/max 20/);
   });
 
+  it('a test-from-trace thread needs a known intent and a trace id (params or route) — 400 before the service is touched', async () => {
+    const q = { question: 'No, wrong' };
+    expect((await request(app).post('/api/ask').send({ ...q, pageContext: { route: '/agent-traces', intent: 'write-anything' } })).body.error).toMatch(/unknown pageContext.intent \(allowed: test-from-trace\)/);
+    expect((await request(app).post('/api/ask/prepare').send({ pageContext: { route: '/agent-traces', intent: 'test-from-trace' } })).body.error).toMatch(/needs a traceId/);
+    expect(mockStreamAsk).not.toHaveBeenCalled();
+    expect(mockPrepare).not.toHaveBeenCalled();
+    expect((await request(app).post('/api/ask/prepare').send({ pageContext: { route: '/agent-traces?traceId=abc', intent: 'test-from-trace' } })).status).toBe(200);
+    expect((await request(app).post('/api/ask/prepare').send({ pageContext: { route: '/agent-traces', params: { traceId: 'abc' }, intent: 'test-from-trace' } })).status).toBe(200);
+    expect(mockPrepare).toHaveBeenCalledTimes(2);
+    expect(mockPrepare.mock.calls[1][0].pageContext.intent).toBe('test-from-trace');
+  });
+
   it('validates every selection and the sessionId type', async () => {
     const base = { question: 'q', pageContext: { route: '/' } };
     expect((await request(app).post('/api/ask').send({ ...base, selections: 'nope' })).body.error).toMatch(/selections must be an array/);

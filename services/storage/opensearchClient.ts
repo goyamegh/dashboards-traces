@@ -85,6 +85,11 @@ export interface StorageTestCase {
   definition?: TestCaseDefinitionCapture;
   /** describe() chain, outermost first (see TestCase.describePath). */
   describePath?: string[];
+  /** Structured expectations (see TestCaseExpected). */
+  expected?: { ids?: string[] };
+  /** Trace this test case was created from (see TestCase.sourceTraceId). */
+  sourceTraceId?: string;
+  sourceSpanId?: string;
 }
 
 export interface StorageBenchmarkRunConfig {
@@ -304,6 +309,18 @@ export const testCaseStorage = {
     if (options?.includeSample !== undefined) params.append('includeSample', String(options.includeSample));
     const query = params.toString() ? `?${params.toString()}` : '';
     return request('GET', `/test-cases${query}`);
+  },
+
+  /**
+   * Reverse lookup: the test cases created from one trace
+   * (`GET /test-cases?sourceTraceId=`). Never includes sample data.
+   */
+  async getBySourceTraceId(traceId: string): Promise<StorageTestCase[]> {
+    const result = await request<{ testCases: StorageTestCase[] }>(
+      'GET',
+      `/test-cases?sourceTraceId=${encodeURIComponent(traceId)}`,
+    );
+    return result.testCases;
   },
 
   /**

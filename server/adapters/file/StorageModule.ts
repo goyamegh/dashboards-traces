@@ -275,6 +275,9 @@ class FileTestCaseOperations implements ITestCaseOperations {
         tc.initialPrompt?.toLowerCase().includes(q)
       );
     }
+    if (filters.sourceTraceId) {
+      filtered = filtered.filter(tc => tc.sourceTraceId === filters.sourceTraceId);
+    }
 
     return paginate(filtered, options);
   }

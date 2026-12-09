@@ -46,6 +46,11 @@ export interface CreateTestCaseInput {
   tags?: string[];
   author?: string;
   isPromoted?: boolean;
+  /** Provenance when the case is created from a trace ("Add as test case"). */
+  sourceTraceId?: string;
+  sourceSpanId?: string;
+  /** Structured expectations (`ids` = the gold id set deterministic retrieval evaluators read). */
+  expected?: TestCase['expected'];
 }
 
 // Input type for updating a test case
@@ -118,6 +123,8 @@ function toTestCase(stored: StorageTestCase): TestCase {
     // describe() chain — additive grouping/display field; absent on legacy
     // and JSON/UI-authored cases (the UI then shows no group).
     describePath: stored.describePath,
+    sourceTraceId: stored.sourceTraceId,
+    sourceSpanId: stored.sourceSpanId,
     isPromoted: stored.tags?.includes('promoted') ?? false,
     createdAt: stored.createdAt,
     updatedAt: stored.updatedAt,
@@ -127,6 +134,7 @@ function toTestCase(stored: StorageTestCase): TestCase {
     tools: stored.tools as AgentToolDefinition[] | undefined,
     expectedPPL: stored.expectedPPL,
     expectedOutcomes: stored.expectedOutcomes,
+    ...(stored.expected ? { expected: stored.expected } : {}),
     expectedTrajectory: (stored.expectedTrajectory || []) as TestCase['expectedTrajectory'],
   };
 }
@@ -169,6 +177,10 @@ function toStorageFormat(testCase: CreateTestCaseInput | UpdateTestCaseInput): P
     difficulty: testCase.difficulty,
     tags,
     author: (testCase as CreateTestCaseInput).author,
+    ...((testCase as CreateTestCaseInput).sourceTraceId
+      ? { sourceTraceId: (testCase as CreateTestCaseInput).sourceTraceId, sourceSpanId: (testCase as CreateTestCaseInput).sourceSpanId }
+      : {}),
+    ...((testCase as CreateTestCaseInput).expected ? { expected: (testCase as CreateTestCaseInput).expected } : {}),
   };
 }
 
@@ -263,6 +275,12 @@ class AsyncTestCaseStorage {
   async getById(id: string): Promise<TestCase | null> {
     const stored = await opensearchTestCases.getById(id);
     return stored ? toTestCase(stored) : null;
+  }
+
+  /** Test cases created from a trace (reverse lookup on `sourceTraceId`). */
+  async getBySourceTraceId(traceId: string): Promise<TestCase[]> {
+    const stored = await opensearchTestCases.getBySourceTraceId(traceId);
+    return stored.map(toTestCase);
   }
 
   /**

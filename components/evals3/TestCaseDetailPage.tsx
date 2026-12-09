@@ -25,7 +25,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   Play, Calendar, Pencil, AlertTriangle,
   FileText, Loader2, X, ChevronDown, ChevronRight, History,
@@ -458,6 +458,19 @@ export const TestCaseDetailPage: React.FC = () => {
           {testCase.labels?.length > 0 && testCase.labels.slice(0, 3).map(l => (
             <Badge key={l} variant="outline" className={`text-[9px] px-1.5 py-0 ${getLabelColor(l)}`}>{l}</Badge>
           ))}
+          {testCase.sourceTraceId && (
+            <>
+              <span className="text-muted-foreground/30">·</span>
+              <Link
+                to={`/agent-traces?traceId=${encodeURIComponent(testCase.sourceTraceId)}`}
+                className="flex items-center gap-1 text-opensearch-blue hover:underline"
+                title={`Open trace ${testCase.sourceTraceId}`}
+                data-testid="created-from-trace-link"
+              >
+                <Activity size={11} /> Created from trace <code className="text-[11px]">{testCase.sourceTraceId.slice(0, 16)}{testCase.sourceTraceId.length > 16 ? '…' : ''}</code>
+              </Link>
+            </>
+          )}
           <span className="flex items-center gap-1"><Calendar size={11} /> {formatDate(testCase.createdAt)}</span>
           <span className="text-muted-foreground/30">·</span>
           <span>{totalRuns} run{totalRuns !== 1 ? 's' : ''}</span>

@@ -260,6 +260,16 @@ it's false (e.g. "the agent produced any output at all").
 > every example above); for a value that might not exist, use a hard
 > `expect()` to check existence first, then `.soft` on the value itself.
 
+#### `expect.fail(message)` — a deliberate, recorded failure
+
+Chai's static `expect.fail(message)` throws an `AssertionError` and is now
+also **recorded** as a failing `code-assertion` with `message` as its
+description, so it shows up as its own row in the matcher panel (not only as
+the generic "body did not complete" marker). After `agent.run()` resolved it
+makes the case **FAILED**, never errored. This is the placeholder the stub
+written by `agent-health test-case from-trace --emit` uses to stay red until
+the author writes the real assertions.
+
 ---
 
 ## Test options

@@ -4,9 +4,17 @@
  */
 
 import { defineConfig, devices } from '@playwright/test';
+import { scriptedModelServerEnv } from './tests/e2e/helpers/scriptedModel';
 
 const backendPort = process.env.AH_PORT || process.env.AGENT_HEALTH_PORT || '4001';
 const devPort = process.env.AH_DEV_PORT || process.env.AGENT_HEALTH_DEV_PORT || '4000';
+// In CI (and locally with AH_E2E_SCRIPTED_MODEL=1) the backend Playwright
+// starts talks to a SCRIPTED model — a local scripted Bedrock that a spec
+// starts on a fixed port — never a real one: deterministic, no model spend.
+// See tests/e2e/helpers/scriptedModel.ts. Not applied to a developer's own
+// server by default: the throwaway AWS keys would also reach anything else
+// that server signs (an IAM-authenticated storage cluster).
+const scriptedModelEnv = (process.env.CI || process.env.AH_E2E_SCRIPTED_MODEL === '1') && !process.env.PLAYWRIGHT_SKIP_WEBSERVER ? scriptedModelServerEnv() : {};
 
 /**
  * Playwright configuration for E2E testing of Agent Health UI
@@ -71,6 +79,7 @@ export default defineConfig({
           // is wasted wall time. Fail fast instead.
           TRACE_POLL_MAX_ATTEMPTS: process.env.TRACE_POLL_MAX_ATTEMPTS ?? '2',
           TRACE_POLL_INTERVAL_MS: process.env.TRACE_POLL_INTERVAL_MS ?? '1000',
+          ...scriptedModelEnv,
         },
       }
     : [
@@ -82,6 +91,7 @@ export default defineConfig({
           env: {
             TRACE_POLL_MAX_ATTEMPTS: process.env.TRACE_POLL_MAX_ATTEMPTS ?? '2',
             TRACE_POLL_INTERVAL_MS: process.env.TRACE_POLL_INTERVAL_MS ?? '1000',
+            ...scriptedModelEnv,
           },
         },
         {

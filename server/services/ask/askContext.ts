@@ -35,7 +35,19 @@ export interface AskPageContext {
   params?: Partial<AskRefs>;
   /** Document title or page heading. */
   title?: string;
+  /**
+   * What this thread is for. Absent = a free-form question about the page.
+   * `test-from-trace` = the short interview that turns the trace in
+   * `params.traceId` into a test-case draft (see services/testAuthoring/):
+   * the thread gets the interview spec as its system prompt and the trace
+   * brief as its snapshot. Persisted with the thread, so a resumed session
+   * keeps its role.
+   */
+  intent?: AskIntent;
 }
+
+export type AskIntent = 'test-from-trace';
+export const ASK_INTENTS: readonly AskIntent[] = ['test-from-trace'];
 
 /** Everything we can name on a page. */
 export interface AskRefs {

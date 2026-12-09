@@ -1204,6 +1204,13 @@ export interface TestCase {
   // place instead.
   describePath?: string[];
 
+  // Source provenance (test cases created from a trace — "Add as test case"
+  // on the trace view / `agent-health test-case from-trace`). Such cases also
+  // carry the label `source:trace`. `sourceSpanId` is the span the prompt was
+  // read from, when it came from a span. Absent on every other test case.
+  sourceTraceId?: string;
+  sourceSpanId?: string;
+
   // Metadata
   isPromoted: boolean;              // Available for experiments
   createdAt: string;
