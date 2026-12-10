@@ -220,7 +220,7 @@ function formatTokens(t: TraceBrief['tokens']): string {
 
 // ─── spans → calls ────────────────────────────────────────────────────────
 
-function isToolSpan(s: Span): boolean {
+export function isToolSpan(s: Span): boolean {
   const a = s.attributes || {};
   if (a['gen_ai.operation.name'] === 'execute_tool') return true;
   if (a['openinference.span.kind'] === 'TOOL') return true;
@@ -237,7 +237,7 @@ function isInferenceSpan(s: Span): boolean {
   return !!a['gen_ai.request.model'] && !a['gen_ai.agent.name'];
 }
 
-function toolName(s: Span): string {
+export function toolName(s: Span): string {
   const a = s.attributes || {};
   const named = str(a['gen_ai.tool.name'] ?? a['tool.name'] ?? a['tool_name']);
   if (named) return named;
@@ -413,7 +413,7 @@ function collectErrors(sorted: Span[], max: number): TraceBrief['errors'] {
 }
 
 /** The error a span recorded, or undefined when it recorded none. */
-function spanError(s: Span): string | undefined {
+export function spanError(s: Span): string | undefined {
   const a = s.attributes || {};
   for (const ev of s.events || []) {
     if (ev.name === 'exception') return str(ev.attributes?.['exception.message'] ?? ev.attributes?.['exception.type']) || 'exception';

@@ -18,7 +18,7 @@
  * trace-polling recovery; only the data fetcher differs.
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Loader2, Clock, XCircle, Calendar, AlertTriangle, Link2, Ban, PlugZap } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -71,6 +71,10 @@ export const RunInspectorPage: React.FC = () => {
   // `?reportId=<id>` so the user lands directly on the report they
   // clicked. Resolve to a testCaseId once results are loaded.
   const [searchParams] = useSearchParams();
+  // Phone layout: the list and the report stack; these let a tap move between them.
+  const detailRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const scrollToDetail = useRef(false);
   const targetReportId = searchParams.get('reportId');
 
   // `mode` is derived from the route. Benchmark mode reads from
@@ -444,6 +448,15 @@ export const RunInspectorPage: React.FC = () => {
     return () => { cancelled = true; };
   }, [selectedReportId]);
 
+  // A tap on a case (phone) scrolls to its report — after the report is in the
+  // page, so the scroll has somewhere to go.
+  useEffect(() => {
+    if (!scrollToDetail.current || reportLoading || !selectedReport) return;
+    scrollToDetail.current = false;
+    requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }, [selectedReport, reportLoading]);
+
+
   // Load the FULL test case (including sourceCode) when selection changes.
   // The bulk `results` fetch above is summary-only to avoid re-downloading
   // the same eval-file source once per test case sharing it; only the
@@ -806,8 +819,8 @@ export const RunInspectorPage: React.FC = () => {
       <ResizablePanelGroup direction="horizontal" className="flex-1 max-md:!h-auto max-md:!overflow-visible max-md:!flex-col">
         {/* Left: Test Case List */}
         <ResizablePanel defaultSize={30} minSize={20} maxSize={45} className="border-r max-md:!h-auto max-md:!min-h-0 max-md:!overflow-visible max-md:border-r-0 max-md:border-b">
-          <ScrollArea className="h-full max-md:h-auto">
-            <div className="px-3 py-2 border-b">
+          <ScrollArea className="h-full max-md:h-auto [&_[data-radix-scroll-area-viewport]>div]:!block">
+            <div ref={listRef} className="px-3 py-2 border-b scroll-mt-2">
               <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                 Test Cases · {totalCount}
               </span>
@@ -827,7 +840,12 @@ export const RunInspectorPage: React.FC = () => {
                         ? 'bg-blue-500/10 border-l-2 border-l-blue-500 text-foreground'
                         : 'hover:bg-muted/50 border-l-2 border-l-transparent'
                     }`}
-                    onClick={() => setSelectedTcId(r.testCaseId)}
+                    onClick={() => {
+                      setSelectedTcId(r.testCaseId);
+                      // Phone: the report sits BELOW the whole list (panels stack) — bring it to the
+                      // person once it has loaded (see the effect on `selectedReport`).
+                      scrollToDetail.current = window.matchMedia('(max-width: 767px)').matches;
+                    }}
                   >
                     <StatusIcon status={r.status} size={14} stage={getErrorStage(r.status, r.report)} />
                     <span className={`text-xs flex-1 min-w-0 truncate ${isSelected ? 'font-semibold' : 'font-medium'}`}>
@@ -850,6 +868,18 @@ export const RunInspectorPage: React.FC = () => {
 
         {/* Right: Test Case Detail */}
         <ResizablePanel defaultSize={70} minSize={50} className="max-md:!h-auto max-md:!min-h-0 max-md:!overflow-visible">
+          <div ref={detailRef} className="scroll-mt-2 md:hidden" data-testid="inspector-detail-anchor">
+            {selectedResult ? (
+              <button
+                type="button"
+                onClick={() => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                className="sticky top-0 z-10 flex w-full items-center gap-1.5 border-b bg-background/95 px-3 py-2 text-left text-xs text-opensearch-blue backdrop-blur"
+                data-testid="inspector-back-to-cases"
+              >
+                ↑ Cases · <span className="truncate text-foreground">{selectedResult.testCase?.name || selectedResult.testCaseId}</span>
+              </button>
+            ) : null}
+          </div>
           {selectedResult ? (
             reportLoading ? (
               <div className="flex items-center justify-center h-full">

@@ -50,6 +50,8 @@ import { AskSurface } from "@/components/ask/AskSurface";
 import { AskNudge } from "@/components/ask/AskNudge";
 import { openAskPanel } from "@/components/ask/askState";
 import { RetryJudgementToaster } from "@/components/evals3/RetryJudgementJobs";
+import { useAppShell } from "@/lib/appShell";
+import { AppShell } from "@/components/AppShell";
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -61,7 +63,7 @@ interface SidebarCollapseContextType {
   setIsCollapsed: (collapsed: boolean) => void;
 }
 
-const SidebarCollapseContext = createContext<SidebarCollapseContextType | null>(null);
+export const SidebarCollapseContext = createContext<SidebarCollapseContextType | null>(null);
 
 export const useSidebarCollapse = () => {
   const context = useContext(SidebarCollapseContext);
@@ -83,7 +85,7 @@ const navItemsAfterEvaluation = [
 ];
 
 
-export const Layout: React.FC<LayoutProps> = ({ children }) => {
+const SideMenuLayout: React.FC<LayoutProps> = ({ children }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const { status, version, loading, features } = useServerStatus();
@@ -553,4 +555,14 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
       <DebugLatencyHud />
     </SidebarCollapseContext.Provider>
   );
+};
+
+/**
+ * The app's frame. The side menu by default; the app shell (tabs, no side
+ * menu — see components/AppShell.tsx) when the person or the server chose it
+ * (lib/appShell.ts).
+ */
+export const Layout: React.FC<LayoutProps> = ({ children }) => {
+  const appShell = useAppShell();
+  return appShell ? <AppShell>{children}</AppShell> : <SideMenuLayout>{children}</SideMenuLayout>;
 };

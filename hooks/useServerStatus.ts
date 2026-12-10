@@ -7,6 +7,8 @@ import { useState, useEffect, useRef } from 'react';
 
 export interface FeatureFlags {
   codingAgentAnalytics: boolean;
+  /** Tabs instead of the side menu + the new Overview (server started with AH_APP_SHELL=1). */
+  appShell?: boolean;
 }
 
 interface ServerStatus {

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { useAppShell } from '@/lib/appShell';
+import { OverviewPage } from '@/components/overview/OverviewPage';
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom';
 import { refreshConfig, subscribeConfigChange } from '@/lib/constants';
@@ -78,6 +80,11 @@ function DebugStateSync() {
   return null; // This component doesn't render anything
 }
 
+/** `/` — the new Overview in the app shell, the dashboard otherwise. */
+function Home() {
+  return useAppShell() ? <OverviewPage /> : <Dashboard />;
+}
+
 function App() {
   // Initialize theme on mount
   useEffect(() => {
@@ -101,7 +108,7 @@ function App() {
         <Layout>
           <Routes>
             {/* Primary routes */}
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/" element={<Home />} />
             <Route path="/test-cases" element={<TestCasesPage />} />
             <Route path="/test-cases/:testCaseId/runs" element={<TestCaseRunsPage />} />
             <Route path="/benchmarks" element={<BenchmarksPage />} />

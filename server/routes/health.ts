@@ -67,6 +67,8 @@ router.get('/health', (req: Request, res: Response) => {
     service: 'agent-health',
     features: {
       codingAgentAnalytics: codingAnalyticsEnabled,
+      // Opt-in app shell: tabs instead of the side menu, and the new Overview (AH_APP_SHELL=1).
+      appShell: process.env.AH_APP_SHELL === '1',
     },
     // Instance identity — used for ownership checks; loopback-only (see above).
     // `port` reflects the *actual* bound port (AH_PORT is rewritten to the

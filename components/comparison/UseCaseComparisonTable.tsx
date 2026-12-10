@@ -310,16 +310,20 @@ export const UseCaseComparisonTable: React.FC<UseCaseComparisonTableProps> = ({
   const columnCount = runs.length + 1; // +1 for the test case column
 
   return (
-    <ScrollArea className="rounded-md border border-border">
+    // Phone: Radix wraps the content in a `display: table` box that grows to the
+    // longest run name (two 500px columns on a 390px screen, verdicts off-screen).
+    // There the table is fixed-layout inside the viewport (opting out of the
+    // phone-wide `table { min-width: 720px }` rule): name + one column per run.
+    <ScrollArea className="rounded-md border border-border max-md:[&_[data-radix-scroll-area-viewport]>div]:!block">
       <div className="min-w-full">
-        <Table>
+        <Table className="max-md:table-fixed max-md:!min-w-0">
           <TableHeader>
             <TableRow>
-              <TableHead className="w-72 sticky left-0 bg-background z-10">
+              <TableHead className="w-72 max-md:w-40 sticky left-0 bg-background z-10">
                 Test Case
               </TableHead>
               {runs.map((run, idx) => (
-                <TableHead key={run.id} className="text-center min-w-[140px] align-top">
+                <TableHead key={run.id} className="text-center min-w-[140px] max-md:min-w-[92px] align-top">
                   {/* Distinguishable header: index + run name, then agent·model,
                       then relative date — so two runs with the same name (e.g.
                       repeated "CLI Run") are still tellable apart. */}
@@ -375,7 +379,7 @@ export const UseCaseComparisonTable: React.FC<UseCaseComparisonTableProps> = ({
                       toggleRow(row.testCaseId);
                     }}
                   >
-                    <TableCell className="sticky left-0 bg-background z-10 py-1.5">
+                    <TableCell className="sticky left-0 bg-background z-10 py-1.5 max-md:max-w-[10.5rem]">
                       <div className="flex items-center gap-2">
                         <div className="flex-shrink-0 text-muted-foreground">
                           {isExpanded ? (
@@ -436,7 +440,7 @@ export const UseCaseComparisonTable: React.FC<UseCaseComparisonTableProps> = ({
                           {/* id + labels share one line — separate rows for a
                               10px id and two label chips made every row ~3
                               lines tall and the table unscannable. */}
-                          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap min-w-0 max-md:hidden" data-testid="case-id-and-labels">
                             <span className="text-[10px] text-muted-foreground font-mono truncate max-w-36 inline-flex items-center gap-1">
                               <span className="truncate">{row.testCaseId}</span>
                               <CopyButton value={row.testCaseId} title="Copy test case id" size={10} className="shrink-0" />
