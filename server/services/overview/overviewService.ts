@@ -77,14 +77,11 @@ export async function getResultsSummary(storage: IStorageModule, days: number): 
 }
 
 async function readTestCasePrompts(storage: IStorageModule): Promise<TestCasePrompt[]> {
-  const out: TestCasePrompt[] = [];
-  const size = 1000;
-  for (let from = 0; from < 10_000; from += size) {
-    const page = await storage.testCases.getAll({ size, from, projection: 'summary' });
-    for (const tc of page.items) out.push({ prompt: (tc as any).initialPrompt ?? '', sourceTraceId: (tc as any).sourceTraceId });
-    if (page.items.length < size) break;
-  }
-  return out;
+  // One summary read (heavy fields excluded in the query). Not paged: the adapter
+  // returns the latest version per id, so a page of N documents can hold fewer
+  // than N cases and "a short page" would end the loop early.
+  const { items } = await storage.testCases.getAll({ projection: 'summary' });
+  return items.map((tc: any) => ({ prompt: tc.initialPrompt ?? '', sourceTraceId: tc.sourceTraceId }));
 }
 
 /** Every test case's prompt (and source trace), read once and shared by both summaries. */
