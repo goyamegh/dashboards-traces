@@ -40,6 +40,23 @@ function createMocks(remoteAddress = '127.0.0.1') {
 
 describe('Health Routes', () => {
   describe('GET /health', () => {
+    it('advertises the app shell only when the server was started with AH_APP_SHELL=1', () => {
+      const read = () => {
+        const { req, res } = createMocks();
+        callHealth(req, res);
+        return (res.json as jest.Mock).mock.calls[0][0].features.appShell;
+      };
+      const before = process.env.AH_APP_SHELL;
+      try {
+        delete process.env.AH_APP_SHELL;
+        expect(read()).toBe(false);
+        process.env.AH_APP_SHELL = '1';
+        expect(read()).toBe(true);
+      } finally {
+        if (before === undefined) delete process.env.AH_APP_SHELL; else process.env.AH_APP_SHELL = before;
+      }
+    });
+
     it('returns health status', () => {
       const { req, res } = createMocks();
 
@@ -62,6 +79,7 @@ describe('Health Routes', () => {
           service: 'agent-health',
           features: {
             codingAgentAnalytics: true,
+            appShell: false,
           },
         })
       );

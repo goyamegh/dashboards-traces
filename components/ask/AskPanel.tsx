@@ -42,7 +42,8 @@ export const AskPanel: React.FC<AskPanelProps> = ({ route, status, width, onResi
   const disabled = status?.enabled === false;
   const navigate = useNavigate();
   const [sessions, setSessions] = useState<AskSessionSummary[]>([]);
-  const [showHistory, setShowHistory] = useState(true);
+  // The history column is 200px: on a phone it would leave no room for the conversation, so it starts closed there.
+  const [showHistory, setShowHistory] = useState(() => (typeof window !== 'undefined' && window.innerWidth < 768 ? false : true));
   const [tab, setTab] = useState<SessionsTab>('page');
   const doneCount = thread?.turns.filter((t) => t.status !== 'streaming').length ?? 0;
 
@@ -94,7 +95,7 @@ export const AskPanel: React.FC<AskPanelProps> = ({ route, status, width, onResi
       data-ask-ui
       data-testid="ask-panel"
       style={{ width }}
-      className="fixed right-0 top-0 bottom-0 z-40 border-l bg-background flex flex-col"
+      className="fixed right-0 top-0 bottom-0 z-40 border-l bg-background flex flex-col max-md:!w-full max-md:z-[60] max-md:border-l-0"
       aria-label="Assistant panel"
     >
       <div

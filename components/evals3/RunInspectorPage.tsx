@@ -844,7 +844,7 @@ export const RunInspectorPage: React.FC = () => {
                       setSelectedTcId(r.testCaseId);
                       // Phone: the report sits BELOW the whole list (panels stack) — bring it to the
                       // person once it has loaded (see the effect on `selectedReport`).
-                      scrollToDetail.current = window.matchMedia('(max-width: 767px)').matches;
+                      scrollToDetail.current = window.innerWidth < 768;
                     }}
                   >
                     <StatusIcon status={r.status} size={14} stage={getErrorStage(r.status, r.report)} />
